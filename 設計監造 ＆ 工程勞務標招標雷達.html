@@ -1,0 +1,1038 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>恒典招標雷達｜設計監造與工程勞務標 API 查詢系統</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    body {
+      font-family: 'Inter', 'Noto Sans TC', -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+    .scrollbar-thin::-webkit-scrollbar {
+      height: 6px;
+      width: 6px;
+    }
+    .scrollbar-thin::-webkit-scrollbar-thumb {
+      background-color: #cbd5e1;
+      border-radius: 9999px;
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen">
+  <!-- Top Header -->
+  <header class="bg-slate-900 text-white border-b border-slate-800 sticky top-0 z-30">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-9 h-9 rounded-lg bg-sky-500 text-slate-950 flex items-center justify-center font-bold shadow-sm">
+          <i data-lucide="compass" class="w-5 h-5"></i>
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <h1 class="text-base sm:text-lg font-bold tracking-tight">設計監造 ＆ 工程勞務標招標雷達</h1>
+            <span class="px-2 py-0.5 text-[11px] font-semibold rounded-full bg-sky-500/20 text-sky-300 border border-sky-400/30">
+              招標中案件｜出流／水保／設計監造
+            </span>
+          </div>
+          <p class="text-xs text-slate-400">即時串接採購網開放 API（pcc-api.openfun.app）｜鎖定可投標與技師協力勞務標案</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2 text-xs">
+        <span id="apiStatusBadge" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-800 text-slate-300 border border-slate-700">
+          <span class="w-2 h-2 rounded-full bg-slate-400 animate-pulse"></span>
+          準備連線 API...
+        </span>
+        <label for="jsonFileInput" class="cursor-pointer px-2.5 py-1 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold transition">
+          匯入 JSON
+        </label>
+        <input id="jsonFileInput" type="file" accept=".json,application/json" class="hidden" />
+        <button id="btnColabGuide" type="button" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition">
+          Colab 抓檔教學
+        </button>
+        <button id="btnDemoMode" type="button" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition">
+          載入範例資料
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 py-5 space-y-5">
+    <!-- Control & Date Range Bar -->
+    <section class="bg-white rounded-xl border border-slate-200 shadow-sm p-4 space-y-4">
+      <div class="flex flex-wrap items-end gap-3 justify-between">
+        <div class="flex flex-wrap items-end gap-3">
+          <div class="flex flex-wrap items-end gap-2">
+            <div>
+              <label for="startDateInput" class="block text-xs font-semibold text-slate-600 mb-1">公告開始日期</label>
+              <input id="startDateInput" type="date" class="px-2.5 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-slate-900" />
+            </div>
+            <span class="pb-2 text-slate-400 font-bold">~</span>
+            <div>
+              <label for="endDateInput" class="block text-xs font-semibold text-slate-600 mb-1">公告結束日期</label>
+              <input id="endDateInput" type="date" class="px-2.5 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-slate-900" />
+            </div>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button id="btnFetchRange" type="button" class="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold rounded-lg bg-slate-900 hover:bg-slate-800 text-white transition shadow-sm">
+              <i data-lucide="search" class="w-4 h-4"></i>
+              查詢期間招標案
+            </button>
+            <button id="btnFetch3Days" type="button" class="px-3 py-2 text-sm font-medium rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 transition">
+              近 3 日
+            </button>
+            <button id="btnFetch7Days" type="button" class="px-3 py-2 text-sm font-medium rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 transition">
+              近 7 日
+            </button>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <button id="btnBatchDetails" type="button" class="inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-200 transition">
+            <i data-lucide="coins" class="w-4 h-4"></i>
+            批次讀取預算與截標日
+          </button>
+          <button id="btnExportCsv" type="button" class="inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white transition shadow-sm">
+            <i data-lucide="download" class="w-4 h-4"></i>
+            匯出 CSV (Excel)
+          </button>
+        </div>
+      </div>
+
+      <!-- Track Tabs -->
+      <div class="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
+        <span class="text-xs font-bold text-slate-500 mr-1">篩選賽道：</span>
+        <button type="button" data-track="ALL" class="track-btn px-3 py-1.5 text-xs font-semibold rounded-lg border transition bg-slate-900 text-white border-slate-900">
+          全部工程相關勞務標
+        </button>
+        <button type="button" data-track="HYDRO_PLAN" class="track-btn px-3 py-1.5 text-xs font-semibold rounded-lg border transition bg-white text-slate-700 border-slate-200 hover:bg-sky-50">
+          🌊 出流管制／水保／排水／測量
+        </button>
+        <button type="button" data-track="DESIGN_SUPERVISION" class="track-btn px-3 py-1.5 text-xs font-semibold rounded-lg border transition bg-white text-slate-700 border-slate-200 hover:bg-amber-50">
+          📐 設計監造技術服務
+        </button>
+        <button type="button" data-track="HENGDIAN_DIRECT" class="track-btn px-3 py-1.5 text-xs font-semibold rounded-lg border transition bg-white text-slate-700 border-slate-200 hover:bg-emerald-50">
+          ⭐ 恒典可直接投標（顧問／訓練／資訊／巡查）
+        </button>
+      </div>
+
+      <!-- Search & Open Only Toggle -->
+      <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
+        <div class="md:col-span-6 relative">
+          <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"></i>
+          <input id="searchInput" type="text" placeholder="搜尋關鍵字（例如：出流管制、水土保持、排水、監造、台南、高雄）..." class="w-full pl-9 pr-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900" />
+        </div>
+        <div class="md:col-span-6 flex flex-wrap items-center gap-3 text-xs sm:text-sm">
+          <label class="inline-flex items-center gap-2 cursor-pointer select-none bg-slate-50 px-3 py-1.5 rounded-lg border border-slate-200">
+            <input id="chkOpenOnly" type="checkbox" checked class="w-4 h-4 rounded text-slate-900 focus:ring-slate-900" />
+            <span class="font-medium text-slate-700">僅顯示尚未截止投標（已讀取詳情者自動過濾過期）</span>
+          </label>
+        </div>
+      </div>
+
+      <div id="alertBanner" class="hidden rounded-lg p-3 text-xs sm:text-sm flex items-start gap-2.5"></div>
+    </section>
+
+    <!-- KPI Strip -->
+    <section class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <div class="bg-white rounded-xl border border-slate-200 p-3.5 shadow-sm">
+        <div class="text-xs text-slate-500 font-medium">API 最新收錄日期</div>
+        <div id="kpiLatestDate" class="text-lg sm:text-xl font-bold text-slate-900 mt-1">--</div>
+        <div id="kpiQueryRange" class="text-[11px] text-slate-400 mt-0.5">尚未查詢</div>
+      </div>
+      <div class="bg-white rounded-xl border border-slate-200 p-3.5 shadow-sm">
+        <div class="text-xs text-slate-500 font-medium">工程相關勞務招標案</div>
+        <div id="kpiTenderCount" class="text-lg sm:text-xl font-bold text-slate-900 mt-1">0 件</div>
+        <div id="kpiTotalRaw" class="text-[11px] text-slate-400 mt-0.5">當期總公告 0 筆</div>
+      </div>
+      <div class="bg-white rounded-xl border border-slate-200 p-3.5 shadow-sm">
+        <div class="text-xs text-slate-500 font-medium">出流／水保／設計監造</div>
+        <div id="kpiCoreCount" class="text-lg sm:text-xl font-bold text-sky-700 mt-1">0 件</div>
+        <div class="text-[11px] text-slate-400 mt-0.5">含各級政府委託技術服務</div>
+      </div>
+      <div class="bg-white rounded-xl border border-slate-200 p-3.5 shadow-sm">
+        <div class="text-xs text-slate-500 font-medium">目前選定縣市</div>
+        <div id="kpiSelectedCity" class="text-lg sm:text-xl font-bold text-emerald-700 mt-1">全台灣</div>
+        <div id="kpiFilteredCount" class="text-[11px] text-slate-400 mt-0.5">顯示 0 筆</div>
+      </div>
+    </section>
+
+    <!-- Taiwan 22 Counties Selector -->
+    <section class="bg-white rounded-xl border border-slate-200 shadow-sm p-4 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <i data-lucide="map-pin" class="w-4 h-4 text-sky-600"></i>
+          <h2 class="text-sm font-bold text-slate-800">點選全台灣各縣市查看招標中勞務案</h2>
+        </div>
+        <button id="btnResetCity" type="button" class="text-xs font-medium text-slate-600 hover:text-slate-900 underline">
+          顯示全台灣所有縣市
+        </button>
+      </div>
+      <div id="countySelectorContainer" class="space-y-2.5"></div>
+    </section>
+
+    <!-- Results Table -->
+    <section class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+      <div class="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 bg-slate-50/70">
+        <div class="flex items-center gap-2">
+          <h2 class="text-sm font-bold text-slate-800">工程勞務／設計監造招標明細</h2>
+          <span id="tableCountBadge" class="px-2 py-0.5 text-xs font-semibold rounded-full bg-slate-200 text-slate-700">0 筆</span>
+        </div>
+        <div class="text-xs text-slate-500" id="paginationInfo">第 1 頁</div>
+      </div>
+
+      <div class="overflow-x-auto scrollbar-thin">
+        <table class="w-full text-left border-collapse min-w-[920px]">
+          <thead>
+            <tr class="bg-slate-100 text-slate-600 text-xs uppercase tracking-wider border-b border-slate-200">
+              <th class="py-2.5 px-3 font-semibold w-28">公告日 / 縣市</th>
+              <th class="py-2.5 px-3 font-semibold w-48">招標機關</th>
+              <th class="py-2.5 px-3 font-semibold">標案名稱與賽道標籤</th>
+              <th class="py-2.5 px-3 font-semibold w-44">預算與招標方式</th>
+              <th class="py-2.5 px-3 font-semibold w-40">截止投標 / 聯絡</th>
+              <th class="py-2.5 px-3 font-semibold w-36 text-right">備標操作</th>
+            </tr>
+          </thead>
+          <tbody id="tenderTableBody" class="divide-y divide-slate-100 text-sm">
+            <tr>
+              <td colspan="6" class="py-12 text-center text-slate-400 text-sm">
+                正在向採購網開放 API 讀取最新招標公告...
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="px-4 py-3 border-t border-slate-200 flex items-center justify-between bg-slate-50/50">
+        <button id="btnPrevPage" type="button" class="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed">
+          上一頁
+        </button>
+        <div id="pageNumbers" class="text-xs text-slate-600 font-medium">1 / 1</div>
+        <button id="btnNextPage" type="button" class="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed">
+          下一頁
+        </button>
+      </div>
+    </section>
+  </main>
+
+  <!-- Modal -->
+  <div id="detailModal" class="fixed inset-0 z-50 hidden bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-xl max-w-2xl w-full max-h-[88vh] flex flex-col overflow-hidden border border-slate-200">
+      <div class="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+        <h3 id="modalTitle" class="font-bold text-slate-900 text-base truncate pr-4">招標詳細資訊</h3>
+        <button id="btnCloseModal" type="button" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/70">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <div id="modalBody" class="p-5 overflow-y-auto space-y-4 text-sm text-slate-700"></div>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="fixed bottom-5 right-5 z-50 hidden px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs sm:text-sm font-medium shadow-lg flex items-center gap-2"></div>
+
+  <script>
+    const API_BASE = "https://pcc-api.openfun.app/api";
+
+    const REGION_GROUPS = [
+      { label: "北部地區", cities: ["基隆市", "臺北市", "新北市", "桃園市", "新竹市", "新竹縣"] },
+      { label: "中部地區", cities: ["苗栗縣", "臺中市", "彰化縣", "南投縣", "雲林縣"] },
+      { label: "南部地區", cities: ["嘉義市", "嘉義縣", "臺南市", "高雄市", "屏東縣"] },
+      { label: "東部與離島", cities: ["宜蘭縣", "花蓮縣", "臺東縣", "澎湖縣", "金門縣", "連江縣"] }
+    ];
+    const ALL_CITIES = REGION_GROUPS.flatMap(g => g.cities);
+
+    const CITY_ALIASES = {
+      "基隆市": ["基隆"], "臺北市": ["台北", "臺北"], "新北市": ["新北"], "桃園市": ["桃園"],
+      "新竹市": ["新竹市"], "新竹縣": ["新竹縣", "竹北", "竹東", "新豐", "湖口"],
+      "苗栗縣": ["苗栗"], "臺中市": ["台中", "臺中"], "彰化縣": ["彰化"], "南投縣": ["南投"], "雲林縣": ["雲林"],
+      "嘉義市": ["嘉義市"], "嘉義縣": ["嘉義縣", "太保", "朴子", "民雄"],
+      "臺南市": ["台南", "臺南"], "高雄市": ["高雄", "鳳山", "左營", "岡山", "楠梓", "小港", "旗山", "美濃"],
+      "屏東縣": ["屏東", "潮州", "東港", "恆春", "內埔"],
+      "宜蘭縣": ["宜蘭", "羅東", "蘇澳"], "花蓮縣": ["花蓮"], "臺東縣": ["台東", "臺東"],
+      "澎湖縣": ["澎湖", "馬公"], "金門縣": ["金門", "金湖", "金寧", "金沙", "烈嶼"],
+      "連江縣": ["連江", "馬祖", "南竿", "北竿", "莒光", "東引"]
+    };
+
+    const state = {
+      latestDateStr: "",
+      rawRecords: [],
+      parsedTenders: [],
+      filteredTenders: [],
+      selectedCity: "ALL",
+      selectedTrack: "ALL",
+      openOnly: true,
+      searchText: "",
+      currentPage: 1,
+      pageSize: 20,
+      detailsCache: {},
+      isDemoMode: false
+    };
+
+    function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+    function showToast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.classList.remove("hidden");
+      clearTimeout(window.__toastTimer);
+      window.__toastTimer = setTimeout(() => el.classList.add("hidden"), 3000);
+    }
+
+    function setApiStatus(type, text) {
+      const badge = document.getElementById("apiStatusBadge");
+      const dotColor = type === "ok" ? "bg-emerald-400" : type === "loading" ? "bg-sky-400 animate-pulse" : "bg-rose-400";
+      badge.innerHTML = `<span class="w-2 h-2 rounded-full ${dotColor}"></span><span>${escapeHtml(text)}</span>`;
+    }
+
+    function showBanner(type, htmlMsg) {
+      const el = document.getElementById("alertBanner");
+      el.classList.remove("hidden", "bg-amber-50", "text-amber-900", "border-amber-200", "bg-rose-50", "text-rose-900", "border-rose-200", "bg-sky-50", "text-sky-900", "border-sky-200");
+      if (type === "error") el.classList.add("bg-rose-50", "text-rose-900", "border", "border-rose-200");
+      else if (type === "warn") el.classList.add("bg-amber-50", "text-amber-900", "border", "border-amber-200");
+      else el.classList.add("bg-sky-50", "text-sky-900", "border", "border-sky-200");
+      el.innerHTML = htmlMsg;
+    }
+
+    function hideBanner() { document.getElementById("alertBanner").classList.add("hidden"); }
+
+    function escapeHtml(str) {
+      return String(str || "")
+        .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+    }
+
+    function formatYmdToDash(ymd) {
+      const s = String(ymd || "").replace(/\D/g, "");
+      if (s.length !== 8) return ymd || "";
+      return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`;
+    }
+
+    function detectCity(unitName, title) {
+      const combined = `${unitName || ""} ${title || ""}`.replace(/台/g, "臺");
+      for (const city of ALL_CITIES) {
+        if (combined.includes(city)) return city;
+      }
+      for (const [city, aliases] of Object.entries(CITY_ALIASES)) {
+        for (const alias of aliases) {
+          if (combined.includes(alias.replace(/台/g, "臺"))) return city;
+        }
+      }
+      if (combined.includes("新竹")) return "新竹市";
+      if (combined.includes("嘉義")) return "嘉義市";
+      return "其他／中央機關";
+    }
+
+    function classifyServiceTender(rec) {
+      const brief = rec.brief || {};
+      const type = String(brief.type || "");
+      // Must be an active tender / solicitation / public reading notice, NOT award/non-award
+      if (type.includes("決標") || type.includes("無法決標") || type.includes("拒絕往來")) return null;
+      if (!(type.includes("招標") || type.includes("公開取得") || type.includes("公開徵求") || type.includes("公開閱覽"))) return null;
+
+      const cat = String(brief.category || "");
+      const title = String(brief.title || "");
+      if (cat.includes("財物") || cat.includes("工程")) return null;
+      if (/(醫療|藥品|保全|清潔|午餐|食材|服裝|印刷|影印|車輛租賃|保險)/.test(title)) return null;
+      // Exclude pure construction works when category is missing/unclassified
+      if (/(災修工程|清淤工程|維護工程|整建工程|新建工程|改善工程|修繕工程)/.test(title) && !/(設計|監造|規劃|技術服務|委託專業|勞務|計畫書|測量|測繪|調查|顧問|審查)/.test(title)) {
+        return null;
+      }
+
+      const isHydroPlan = /(出流管制|水土保持|水保|排水|滯洪|水利|河川|區域排水|雨水下水道|箱涵|測繪|測量|地形測|防災|調適計畫)/.test(title);
+      const isDesignSup = /(設計監造|委託設計|委託監造|設計暨監造|規劃設計|測設監造|技術服務)/.test(title) || cat.includes("8671") || cat.includes("8672") || cat.includes("867");
+      const isHengdianDirect = !isDesignSup && (
+        /(出流管制|水土保持|水保|排水|查核|輔導|顧問|管理顧問|教育訓練|講習|施工計畫|品質計畫|巡查|資料建置|資訊系統|軟體|AI|調查)/.test(title) ||
+        cat.includes("865") || cat.includes("866") || cat.includes("84") || cat.includes("911")
+      );
+
+      // Keep if it belongs to engineering-related services or design/supervision
+      if (!isHydroPlan && !isDesignSup && !isHengdianDirect) return null;
+
+      return {
+        isHydroPlan,
+        isDesignSup,
+        isHengdianDirect,
+        category: cat || "未分類"
+      };
+    }
+
+    function parseRecordToTender(rec) {
+      const cls = classifyServiceTender(rec);
+      if (!cls) return null;
+      const brief = rec.brief || {};
+      const unitName = String(rec.unit_name || "");
+      const title = String(brief.title || "");
+      return {
+        key: `${rec.unit_id || ""}__${rec.job_number || ""}`,
+        date: String(rec.date || ""),
+        unitId: String(rec.unit_id || ""),
+        unitName,
+        jobNumber: String(rec.job_number || ""),
+        title,
+        type: String(brief.type || ""),
+        category: cls.category,
+        isHydroPlan: cls.isHydroPlan,
+        isDesignSup: cls.isDesignSup,
+        isHengdianDirect: cls.isHengdianDirect,
+        city: detectCity(unitName, title)
+      };
+    }
+
+    async function fetchJsonWithTimeout(url, timeoutMs = 15000) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const res = await fetch(url, { signal: controller.signal });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return await res.json();
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    function extractLatestYmdFromInfo(info) {
+      if (!info || typeof info !== "object") return "";
+      const s = JSON.stringify(info);
+      const m1 = s.match(/(20\d{2})[-\/](\d{2})[-\/](\d{2})/);
+      if (m1) return `${m1[1]}${m1[2]}${m1[3]}`;
+      const m2 = s.match(/(20\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])/);
+      if (m2) return `${m2[1]}${m2[2]}${m2[3]}`;
+      return "";
+    }
+
+    async function findLatestAvailableDateFallback() {
+      const base = new Date();
+      let lastErr = "";
+      for (let i = 0; i < 5; i++) {
+        const d = new Date(base);
+        d.setDate(base.getDate() - i);
+        const ymd = d.toISOString().slice(0, 10).replace(/-/g, "");
+        try {
+          const data = await fetchJsonWithTimeout(`${API_BASE}/listbydate?date=${ymd}`, 12000);
+          if (data && Array.isArray(data.records) && data.records.length > 0) return { ymd, data };
+        } catch (e) {
+          lastErr = e.message || "連線失敗";
+          if (lastErr.includes("429")) throw new Error("API 請求過於頻繁（HTTP 429），請稍候 10 秒後重試");
+        }
+        await sleep(300);
+      }
+      if (lastErr) throw new Error(lastErr);
+      return null;
+    }
+
+    async function initAndLoad() {
+      const todayDash = new Date().toISOString().slice(0, 10);
+      if (!document.getElementById("startDateInput").value) document.getElementById("startDateInput").value = todayDash;
+      if (!document.getElementById("endDateInput").value) document.getElementById("endDateInput").value = todayDash;
+
+      setApiStatus("loading", "取得採購網最新日期中...");
+      try {
+        let latestRaw = "";
+        let infoErr = "";
+        try {
+          const info = await fetchJsonWithTimeout(`${API_BASE}/getinfo`, 12000);
+          latestRaw = extractLatestYmdFromInfo(info);
+        } catch (e) { infoErr = e.message || ""; }
+
+        if (latestRaw.length === 8) {
+          state.latestDateStr = latestRaw;
+          document.getElementById("kpiLatestDate").textContent = formatYmdToDash(latestRaw);
+          document.getElementById("startDateInput").value = formatYmdToDash(latestRaw);
+          document.getElementById("endDateInput").value = formatYmdToDash(latestRaw);
+          await loadDates([latestRaw]);
+          return;
+        }
+
+        if (infoErr.includes("429")) throw new Error("API 請求過於頻繁（HTTP 429），請稍候 10 秒後重試");
+
+        setApiStatus("loading", "自動搜尋最近工作日招標資料...");
+        const found = await findLatestAvailableDateFallback();
+        if (found) {
+          state.latestDateStr = found.ymd;
+          document.getElementById("kpiLatestDate").textContent = formatYmdToDash(found.ymd);
+          document.getElementById("startDateInput").value = formatYmdToDash(found.ymd);
+          document.getElementById("endDateInput").value = formatYmdToDash(found.ymd);
+          await loadDates([found.ymd]);
+          return;
+        }
+        throw new Error(infoErr || "無法取得近期公開招標資料或連線受限");
+      } catch (err) {
+        setApiStatus("error", "API 連線失敗");
+        renderCountyButtons({});
+        document.getElementById("tenderTableBody").innerHTML = `<tr><td colspan="6" class="py-10 text-center text-slate-500 text-sm">目前網路環境無法直接連線外部 API，請下載此 HTML 檔用瀏覽器開啟，或點擊右上角「載入範例資料」。</td></tr>`;
+        showBanner("warn", `
+          <i data-lucide="alert-triangle" class="w-4 h-4 shrink-0 mt-0.5"></i>
+          <div>
+            <strong>目前預覽視窗或網路環境無法直接連線外部 API（${escapeHtml(err.message)}）：</strong>請下載本 HTML 檔用瀏覽器直接開啟；若剛才連續重整太快觸發冷卻，請等 30 秒後點 <button type="button" id="btnRetryInit" class="underline font-bold text-amber-950 hover:text-rose-700">立即重試連線</button>，或用右上角「Colab 抓檔教學」匯入 JSON。
+          </div>
+        `);
+        lucide.createIcons();
+        const rb = document.getElementById("btnRetryInit");
+        if (rb) rb.addEventListener("click", () => initAndLoad());
+      }
+    }
+
+    let autoLoadToken = 0;
+
+    async function loadDates(ymdList) {
+      autoLoadToken++;
+      state.isDemoMode = false;
+      hideBanner();
+      setApiStatus("loading", `讀取 ${ymdList.length} 日招標中...`);
+      const tbody = document.getElementById("tenderTableBody");
+      tbody.innerHTML = `<tr><td colspan="6" class="py-12 text-center text-slate-500 text-sm">正在篩選設計監造與出流／水保／工程相關勞務招標案件...</td></tr>`;
+
+      try {
+        let allRaw = [];
+        let okDays = 0;
+        let lastErr = "";
+        for (let i = 0; i < ymdList.length; i++) {
+          const ymd = ymdList[i];
+          setApiStatus("loading", `讀取 ${formatYmdToDash(ymd)}（${i + 1}/${ymdList.length}）...`);
+          let ok = false;
+          for (let attempt = 0; attempt < 2 && !ok; attempt++) {
+            try {
+              const data = await fetchJsonWithTimeout(`${API_BASE}/listbydate?date=${ymd}`, 25000);
+              if (data && Array.isArray(data.records)) allRaw = allRaw.concat(data.records);
+              okDays++;
+              ok = true;
+            } catch (e) {
+              lastErr = e.message || "連線逾時";
+              if (attempt === 0) await sleep(800);
+            }
+          }
+          if (i < ymdList.length - 1) await sleep(400);
+        }
+        if (okDays === 0) throw new Error(lastErr || "無法取得該區間資料");
+
+        state.rawRecords = allRaw;
+        const tenders = [];
+        const seen = new Set();
+        for (const rec of allRaw) {
+          const item = parseRecordToTender(rec);
+          if (!item || seen.has(item.key)) continue;
+          seen.add(item.key);
+          tenders.push(item);
+        }
+
+        tenders.sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+        state.parsedTenders = tenders;
+        state.currentPage = 1;
+        document.getElementById("kpiQueryRange").textContent = ymdList.length === 1
+          ? `查詢日期：${formatYmdToDash(ymdList[0])}`
+          : `彙整區間：${formatYmdToDash(ymdList[ymdList.length - 1])} ~ ${formatYmdToDash(ymdList[0])}`;
+        document.getElementById("kpiTotalRaw").textContent = `原始公告總計 ${allRaw.length.toLocaleString()} 筆`;
+        setApiStatus("ok", `已連線｜${formatYmdToDash(ymdList[0])}`);
+        applyFiltersAndRender();
+      } catch (err) {
+        setApiStatus("error", "讀取失敗");
+        showBanner("error", `<i data-lucide="x-circle" class="w-4 h-4 shrink-0 mt-0.5"></i><div>讀取採購網資料失敗（${escapeHtml(err.message)}）。</div>`);
+        tbody.innerHTML = `<tr><td colspan="6" class="py-12 text-center text-slate-400 text-sm">讀取失敗，請重試或載入範例資料。</td></tr>`;
+        lucide.createIcons();
+      }
+    }
+
+    function parseRocDeadlineStatus(deadlineStr) {
+      if (!deadlineStr) return { label: "", expired: false };
+      const m = String(deadlineStr).match(/(\d{3})\/(\d{1,2})\/(\d{1,2})(?:\s+(\d{1,2}):(\d{2}))?/);
+      if (!m) return { label: deadlineStr, expired: false };
+      const year = parseInt(m[1], 10) + 1911;
+      const month = parseInt(m[2], 10) - 1;
+      const day = parseInt(m[3], 10);
+      const hh = m[4] ? parseInt(m[4], 10) : 17;
+      const mm = m[5] ? parseInt(m[5], 10) : 0;
+      const target = new Date(year, month, day, hh, mm, 0);
+      const now = new Date();
+      if (target < now) return { label: "已截止", expired: true };
+      const diffDays = Math.floor((new Date(year, month, day) - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / 86400000);
+      if (diffDays === 0) return { label: "今日截標", expired: false };
+      return { label: `剩 ${diffDays} 天`, expired: false };
+    }
+
+    function applyFiltersAndRender() {
+      const kw = state.searchText.trim().toLowerCase();
+      const baseMatched = state.parsedTenders.filter(item => {
+        if (state.selectedTrack === "HYDRO_PLAN" && !item.isHydroPlan) return false;
+        if (state.selectedTrack === "DESIGN_SUPERVISION" && !item.isDesignSup) return false;
+        if (state.selectedTrack === "HENGDIAN_DIRECT" && !item.isHengdianDirect) return false;
+
+        if (state.openOnly && state.detailsCache[item.key]) {
+          const st = parseRocDeadlineStatus(state.detailsCache[item.key].deadline);
+          if (st.expired) return false;
+        }
+        if (kw) {
+          const hay = `${item.unitName} ${item.title} ${item.city} ${item.category}`.toLowerCase();
+          if (!hay.includes(kw)) return false;
+        }
+        return true;
+      });
+
+      const cityCounts = { "ALL": baseMatched.length, "其他／中央機關": 0 };
+      ALL_CITIES.forEach(c => { cityCounts[c] = 0; });
+      let coreCount = 0;
+      baseMatched.forEach(item => {
+        cityCounts[item.city] = (cityCounts[item.city] || 0) + 1;
+        if (item.isHydroPlan || item.isDesignSup) coreCount++;
+      });
+
+      state.filteredTenders = state.selectedCity === "ALL"
+        ? baseMatched
+        : baseMatched.filter(item => item.city === state.selectedCity);
+
+      document.getElementById("kpiTenderCount").textContent = `${baseMatched.length.toLocaleString()} 件`;
+      document.getElementById("kpiCoreCount").textContent = `${coreCount.toLocaleString()} 件`;
+      document.getElementById("kpiSelectedCity").textContent = state.selectedCity === "ALL" ? "全台灣" : state.selectedCity;
+      document.getElementById("kpiFilteredCount").textContent = `目前顯示 ${state.filteredTenders.length.toLocaleString()} 筆`;
+
+      renderCountyButtons(cityCounts);
+      renderTable();
+    }
+
+    function renderCountyButtons(cityCounts) {
+      const container = document.getElementById("countySelectorContainer");
+      let html = `
+        <div class="flex flex-wrap items-center gap-1.5 pb-2 border-b border-slate-100">
+          <button type="button" data-city="ALL" class="city-btn px-3 py-1.5 rounded-lg text-xs font-semibold transition border ${
+            state.selectedCity === "ALL" ? "bg-slate-900 text-white border-slate-900 shadow-sm" : "bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200"
+          }">
+            全台灣 <span class="ml-1 opacity-80">(${cityCounts["ALL"] || 0})</span>
+          </button>
+          <button type="button" data-city="其他／中央機關" class="city-btn px-3 py-1.5 rounded-lg text-xs font-medium transition border ${
+            state.selectedCity === "其他／中央機關" ? "bg-slate-900 text-white border-slate-900 shadow-sm" : "bg-slate-50 hover:bg-slate-100 text-slate-600 border-slate-200"
+          }">
+            其他／未標明縣市中央機關 <span class="ml-1 opacity-80">(${cityCounts["其他／中央機關"] || 0})</span>
+          </button>
+        </div>
+      `;
+
+      REGION_GROUPS.forEach(group => {
+        html += `<div class="flex flex-wrap items-center gap-1.5"><span class="text-[11px] font-bold text-slate-400 w-16 shrink-0">${group.label}</span>`;
+        group.cities.forEach(city => {
+          const cnt = cityCounts[city] || 0;
+          const active = state.selectedCity === city;
+          const baseStyle = active
+            ? "bg-sky-500 text-slate-950 border-sky-500 font-bold shadow-sm"
+            : cnt > 0 ? "bg-white hover:bg-sky-50 text-slate-800 border-slate-200 font-medium" : "bg-slate-50 text-slate-400 border-slate-100";
+          html += `<button type="button" data-city="${city}" class="city-btn px-2.5 py-1 rounded-md text-xs border transition ${baseStyle}">${city} <span class="ml-0.5 ${active ? "text-slate-900" : "text-slate-400"}">(${cnt})</span></button>`;
+        });
+        html += `</div>`;
+      });
+
+      container.innerHTML = html;
+      container.querySelectorAll(".city-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+          state.selectedCity = btn.getAttribute("data-city");
+          state.currentPage = 1;
+          applyFiltersAndRender();
+        });
+      });
+    }
+
+    function renderTable() {
+      const tbody = document.getElementById("tenderTableBody");
+      const total = state.filteredTenders.length;
+      const totalPages = Math.max(1, Math.ceil(total / state.pageSize));
+      if (state.currentPage > totalPages) state.currentPage = totalPages;
+
+      const startIdx = (state.currentPage - 1) * state.pageSize;
+      const pageItems = state.filteredTenders.slice(startIdx, startIdx + state.pageSize);
+
+      document.getElementById("tableCountBadge").textContent = `${total} 筆`;
+      document.getElementById("paginationInfo").textContent = total === 0 ? "無符合資料" : `顯示第 ${startIdx + 1} - ${Math.min(startIdx + pageItems.length, total)} 筆，共 ${total} 筆`;
+      document.getElementById("pageNumbers").textContent = `第 ${state.currentPage} / ${totalPages} 頁`;
+      document.getElementById("btnPrevPage").disabled = state.currentPage <= 1;
+      document.getElementById("btnNextPage").disabled = state.currentPage >= totalPages;
+
+      if (pageItems.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="6" class="py-12 text-center text-slate-400 text-sm">目前篩選條件下無招標案件，請嘗試切換其他縣市或賽道頁籤。</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = pageItems.map(item => {
+        const d = state.detailsCache[item.key];
+        const badges = [];
+        if (item.isHydroPlan) badges.push(`<span class="px-1.5 py-0.5 text-[10px] font-bold rounded bg-sky-100 text-sky-900 border border-sky-200">🌊 出流／水保／排水</span>`);
+        if (item.isDesignSup) badges.push(`<span class="px-1.5 py-0.5 text-[10px] font-bold rounded bg-amber-100 text-amber-900 border border-amber-200">📐 設計監造</span>`);
+        if (item.isHengdianDirect) badges.push(`<span class="px-1.5 py-0.5 text-[10px] font-bold rounded bg-emerald-100 text-emerald-900 border border-emerald-200">⭐ 恒典可直投</span>`);
+
+        const budgetHtml = d
+          ? `<div class="font-bold text-emerald-700">${escapeHtml(d.budget || "未公開預算")}</div>
+             <div class="text-[11px] text-slate-500 mt-0.5">${escapeHtml(d.method || item.type)}</div>`
+          : `<button type="button" data-action="fetch-detail" data-key="${escapeHtml(item.key)}" class="px-2 py-1 text-xs font-medium rounded bg-slate-100 hover:bg-slate-200 text-slate-700 transition">讀取預算與截標日</button>`;
+
+        const st = d ? parseRocDeadlineStatus(d.deadline) : null;
+        const deadlineHtml = d
+          ? `<div class="text-xs font-semibold ${st.expired ? "text-rose-600" : "text-slate-900"}">${escapeHtml(d.deadline || "詳公告")}</div>
+             ${st.label ? `<span class="inline-block mt-0.5 px-1.5 py-0.5 text-[10px] font-semibold rounded ${st.expired ? "bg-rose-100 text-rose-700" : "bg-sky-100 text-sky-800"}">${escapeHtml(st.label)}</span>` : ""}
+             ${d.unitPhone ? `<div class="text-[11px] text-slate-500 mt-0.5">電話：${escapeHtml(d.unitPhone)}</div>` : ""}`
+          : `<span class="text-xs text-slate-400">待讀取</span>`;
+
+        const pccViewerUrl = `https://openfunltd.github.io/pcc-viewer/tender.html?unit_id=${encodeURIComponent(item.unitId)}&job_number=${encodeURIComponent(item.jobNumber)}`;
+
+        return `
+          <tr class="hover:bg-slate-50/90 transition align-top">
+            <td class="py-3 px-3 whitespace-nowrap">
+              <div class="text-xs font-mono text-slate-500">${escapeHtml(formatYmdToDash(item.date))}</div>
+              <span class="inline-block mt-1 px-2 py-0.5 text-[11px] font-semibold rounded-md bg-sky-100 text-sky-900">${escapeHtml(item.city)}</span>
+            </td>
+            <td class="py-3 px-3 text-xs text-slate-700 font-medium leading-relaxed">${escapeHtml(item.unitName)}</td>
+            <td class="py-3 px-3">
+              <div class="font-semibold text-slate-900 text-sm leading-snug">${escapeHtml(item.title)}</div>
+              <div class="flex flex-wrap items-center gap-1.5 mt-1.5">
+                ${badges.join("")}
+                <span class="px-1.5 py-0.5 text-[10px] rounded bg-slate-100 text-slate-600">${escapeHtml(item.category)}</span>
+                <span class="text-[11px] text-slate-400 font-mono">#${escapeHtml(item.jobNumber)}</span>
+              </div>
+            </td>
+            <td class="py-3 px-3 text-xs">${budgetHtml}</td>
+            <td class="py-3 px-3 text-xs">${deadlineHtml}</td>
+            <td class="py-3 px-3 text-right whitespace-nowrap">
+              <div class="flex items-center justify-end gap-1.5">
+                <button type="button" data-action="open-modal" data-key="${escapeHtml(item.key)}" class="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 transition">
+                  詳情
+                </button>
+                <a href="${escapeHtml((d && d.pccUrl) || pccViewerUrl)}" target="_blank" rel="noopener" class="px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-slate-900 hover:bg-slate-800 text-white transition">
+                  看公告
+                </a>
+              </div>
+            </td>
+          </tr>
+        `;
+      }).join("");
+
+      if (!state.isDemoMode && pageItems.some(it => !state.detailsCache[it.key])) {
+        autoLoadCurrentPageDetails(pageItems);
+      }
+
+      tbody.querySelectorAll("button[data-action]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const action = btn.getAttribute("data-action");
+          const key = btn.getAttribute("data-key");
+          const item = state.parsedTenders.find(x => x.key === key);
+          if (!item) return;
+          if (action === "fetch-detail") fetchTenderDetail(item, btn);
+          else if (action === "open-modal") openDetailModal(item);
+        });
+      });
+    }
+
+    function extractTenderDetailFields(detailObj) {
+      if (!detailObj) return {};
+      let budget = "";
+      let deadline = "";
+      let method = "";
+      let awardRule = "";
+      let deposit = "";
+      let period = "";
+      let qual = "";
+      let unitContact = "";
+      let unitPhone = "";
+      let pccUrl = detailObj.url || "";
+
+      for (const [k, v] of Object.entries(detailObj)) {
+        const val = String(v || "").trim();
+        if (!val) continue;
+        if (!budget && k.includes("預算金額") && !k.includes("是否公開")) budget = val;
+        if (!deadline && k.includes("截止投標")) deadline = val;
+        if (!method && k.includes("招標方式")) method = val;
+        if (!awardRule && k.includes("決標方式")) awardRule = val;
+        if (!deposit && k.includes("押標金")) deposit = val;
+        if (!period && k.includes("履約期限")) period = val;
+        if (!qual && k.includes("廠商資格摘要")) qual = val;
+        if (!unitContact && k.includes("機關資料:聯絡人")) unitContact = val;
+        if (!unitPhone && k.includes("機關資料:聯絡電話")) unitPhone = val;
+      }
+      return { budget, deadline, method, awardRule, deposit, period, qual, unitContact, unitPhone, pccUrl };
+    }
+
+    async function fetchTenderDetail(item, btnEl) {
+      if (state.detailsCache[item.key]) return state.detailsCache[item.key];
+      if (state.isDemoMode) {
+        state.detailsCache[item.key] = {
+          budget: "2,450,000 元", deadline: "115/12/18 17:00",
+          method: "經公開評選或公開徵求之限制性招標", awardRule: "準用最有利標",
+          deposit: "否", period: "120日曆天", qual: "依法登記設立之公司、機構或技師事務所",
+          unitContact: "水利工程科", unitPhone: "07-7995678", pccUrl: "https://web.pcc.gov.tw/"
+        };
+        renderTable();
+        return state.detailsCache[item.key];
+      }
+
+      if (btnEl) { btnEl.disabled = true; btnEl.textContent = "讀取中..."; }
+      const url = `${API_BASE}/tender?unit_id=${encodeURIComponent(item.unitId)}&job_number=${encodeURIComponent(item.jobNumber)}`;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const data = await fetchJsonWithTimeout(url, 15000);
+          const records = Array.isArray(data.records) ? data.records : [];
+          const tenderRec = records.find(r => String(r.date || "") === item.date && r.detail) || [...records].reverse().find(r => r.brief && !String(r.brief.type || "").includes("決標") && !String(r.brief.type || "").includes("無法決標") && r.detail) || records[records.length - 1];
+          const parsed = extractTenderDetailFields(tenderRec ? tenderRec.detail : {});
+          if (tenderRec && tenderRec.url && !parsed.pccUrl) parsed.pccUrl = tenderRec.url;
+          state.detailsCache[item.key] = parsed;
+          renderTable();
+          return parsed;
+        } catch (err) {
+          if (attempt === 0) { await sleep(1200); continue; }
+          showToast("API 暫時忙碌，請稍候幾秒再試");
+          if (btnEl) { btnEl.disabled = false; btnEl.textContent = "重試讀取"; }
+          return null;
+        }
+      }
+    }
+
+    async function autoLoadCurrentPageDetails(pageItems) {
+      const myToken = ++autoLoadToken;
+      const pending = pageItems.filter(it => !state.detailsCache[it.key] && !it._loading);
+      if (pending.length === 0) return;
+
+      let consecutiveFails = 0;
+      for (const item of pending) {
+        if (myToken !== autoLoadToken) return;
+        item._loading = true;
+        try {
+          const url = `${API_BASE}/tender?unit_id=${encodeURIComponent(item.unitId)}&job_number=${encodeURIComponent(item.jobNumber)}`;
+          const data = await fetchJsonWithTimeout(url, 15000);
+          const records = Array.isArray(data.records) ? data.records : [];
+          const tenderRec = records.find(r => String(r.date || "") === item.date && r.detail) || [...records].reverse().find(r => r.brief && !String(r.brief.type || "").includes("決標") && !String(r.brief.type || "").includes("無法決標") && r.detail) || records[records.length - 1];
+          const parsed = extractTenderDetailFields(tenderRec ? tenderRec.detail : {});
+          if (tenderRec && tenderRec.url && !parsed.pccUrl) parsed.pccUrl = tenderRec.url;
+          state.detailsCache[item.key] = parsed;
+          consecutiveFails = 0;
+          if (myToken === autoLoadToken) { if (state.openOnly) applyFiltersAndRender(); else renderTable(); }
+        } catch (_) {
+          consecutiveFails++;
+          if (consecutiveFails >= 2) { item._loading = false; return; }
+        } finally {
+          item._loading = false;
+        }
+        await sleep(900);
+      }
+    }
+
+    async function batchLoadPageDetails() {
+      const startIdx = (state.currentPage - 1) * state.pageSize;
+      const pageItems = state.filteredTenders.slice(startIdx, startIdx + state.pageSize);
+      const pending = pageItems.filter(it => !state.detailsCache[it.key]);
+      if (pending.length === 0) { showToast("本頁所有標案均已讀取完成"); return; }
+      const btn = document.getElementById("btnBatchDetails");
+      btn.disabled = true;
+      showToast(`開始讀取本頁 ${pending.length} 筆預算與截標日...`);
+      for (const item of pending) {
+        await fetchTenderDetail(item, null);
+        await sleep(600);
+      }
+      btn.disabled = false;
+      showToast("本頁預算與截標資訊更新完成！");
+    }
+
+    async function openDetailModal(item) {
+      const modal = document.getElementById("detailModal");
+      const titleEl = document.getElementById("modalTitle");
+      const bodyEl = document.getElementById("modalBody");
+      titleEl.textContent = item.title;
+      modal.classList.remove("hidden");
+
+      let d = state.detailsCache[item.key];
+      if (!d) {
+        bodyEl.innerHTML = `<div class="py-8 text-center text-slate-500">正在讀取招標公告詳細內容...</div>`;
+        d = await fetchTenderDetail(item, null) || {};
+      }
+
+      const pccViewerUrl = `https://openfunltd.github.io/pcc-viewer/tender.html?unit_id=${encodeURIComponent(item.unitId)}&job_number=${encodeURIComponent(item.jobNumber)}`;
+
+      bodyEl.innerHTML = `
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50 p-4 rounded-xl border border-slate-200 text-xs sm:text-sm">
+          <div><span class="text-slate-400">招標機關：</span><strong class="text-slate-900">${escapeHtml(item.unitName)}</strong></div>
+          <div><span class="text-slate-400">歸屬縣市：</span><strong class="text-sky-700">${escapeHtml(item.city)}</strong></div>
+          <div><span class="text-slate-400">預算金額：</span><strong class="text-emerald-700">${escapeHtml(d.budget || "未公開或詳公告")}</strong></div>
+          <div><span class="text-slate-400">截止投標：</span><strong class="text-rose-700">${escapeHtml(d.deadline || "詳公告")}</strong></div>
+          <div><span class="text-slate-400">招標方式：</span><span>${escapeHtml(d.method || item.type)}</span></div>
+          <div><span class="text-slate-400">決標方式：</span><span>${escapeHtml(d.awardRule || "詳公告")}</span></div>
+          <div><span class="text-slate-400">押標金：</span><span>${escapeHtml(d.deposit || "詳公告")}</span></div>
+          <div><span class="text-slate-400">機關電話：</span><span>${escapeHtml(d.unitPhone || "詳公告")} ${d.unitContact ? `（${escapeHtml(d.unitContact)}）` : ""}</span></div>
+          <div class="sm:col-span-2"><span class="text-slate-400">履約期限：</span><span>${escapeHtml(d.period || "詳契約規定")}</span></div>
+        </div>
+        <div>
+          <h4 class="text-xs font-bold text-slate-500 uppercase mb-1.5">廠商資格摘要</h4>
+          <div class="bg-white border border-slate-200 rounded-xl p-3 text-xs text-slate-700 leading-relaxed whitespace-pre-wrap">${escapeHtml(d.qual || "請點擊下方連結查看完整招標文件資格規定。")}</div>
+        </div>
+        <div class="flex flex-wrap items-center justify-end gap-2 pt-2">
+          <a href="${escapeHtml(pccViewerUrl)}" target="_blank" rel="noopener" class="px-3 py-2 text-xs font-medium rounded-lg border border-slate-300 hover:bg-slate-50 text-slate-700">在 pcc-viewer 開啟</a>
+          <a href="${escapeHtml(d.pccUrl || pccViewerUrl)}" target="_blank" rel="noopener" class="px-4 py-2 text-xs font-semibold rounded-lg bg-slate-900 hover:bg-slate-800 text-white">前往政府電子採購網公告</a>
+        </div>
+      `;
+    }
+
+    function exportCsv() {
+      if (state.filteredTenders.length === 0) { showToast("目前沒有可匯出的資料"); return; }
+      const headers = ["公告日期", "縣市", "招標機關", "標案名稱", "標案案號", "採購類別", "預算金額", "截止投標", "招標方式", "機關電話", "公告連結"];
+      const rows = state.filteredTenders.map(item => {
+        const d = state.detailsCache[item.key] || {};
+        const url = d.pccUrl || `https://openfunltd.github.io/pcc-viewer/tender.html?unit_id=${encodeURIComponent(item.unitId)}&job_number=${encodeURIComponent(item.jobNumber)}`;
+        return [
+          formatYmdToDash(item.date), item.city, item.unitName, item.title, item.jobNumber,
+          item.category, d.budget || "", d.deadline || "", d.method || item.type, d.unitPhone || "", url
+        ].map(c => `"${String(c).replace(/"/g, '""')}"`).join(",");
+      });
+      const csv = "\uFEFF" + [headers.join(","), ...rows].join("\n");
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+      const u = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = u;
+      a.download = `工程勞務與設計監造招標名單_${state.selectedCity}_${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(u);
+      showToast(`已匯出 ${state.filteredTenders.length} 筆招標名單`);
+    }
+
+    function handleJsonImport(file) {
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = e => {
+        try {
+          const parsed = JSON.parse(e.target.result);
+          const records = Array.isArray(parsed) ? parsed : (Array.isArray(parsed.records) ? parsed.records : []);
+          if (records.length === 0) { showToast("JSON 檔案中找不到 records 資料"); return; }
+          state.isDemoMode = false;
+          state.rawRecords = records;
+          const tenders = [];
+          const seen = new Set();
+          for (const rec of records) {
+            const item = parseRecordToTender(rec);
+            if (!item || seen.has(item.key)) continue;
+            seen.add(item.key);
+            tenders.push(item);
+          }
+          state.parsedTenders = tenders;
+          state.currentPage = 1;
+          document.getElementById("kpiTotalRaw").textContent = `匯入原始公告 ${records.length.toLocaleString()} 筆`;
+          setApiStatus("ok", "已匯入最新 JSON 資料");
+          hideBanner();
+          applyFiltersAndRender();
+          showToast(`成功篩選出 ${tenders.length} 筆工程勞務招標案！`);
+        } catch (err) {
+          showToast(`JSON 解析失敗：${err.message}`);
+        }
+      };
+      reader.readAsText(file, "utf-8");
+    }
+
+    function openColabGuide() {
+      const modal = document.getElementById("detailModal");
+      const titleEl = document.getElementById("modalTitle");
+      const bodyEl = document.getElementById("modalBody");
+      titleEl.textContent = "Google Colab 雲端抓取採購網最新招標資料";
+      modal.classList.remove("hidden");
+      const pyCode = `import urllib.request, json\n\ninfo = json.loads(urllib.request.urlopen("https://pcc-api.openfun.app/api/getinfo").read().decode("utf-8"))\nlatest_date = str(info.get("最新資料時間", "")).strip()[:8]\ndata = json.loads(urllib.request.urlopen(f"https://pcc-api.openfun.app/api/listbydate?date={latest_date}").read().decode("utf-8"))\nout_file = f"pcc_tenders_{latest_date}.json"\nwith open(out_file, "w", encoding="utf-8") as f:\n    json.dump(data, f, ensure_ascii=False)\nfrom google.colab import files\nfiles.download(out_file)`;
+      bodyEl.innerHTML = `
+        <p class="text-xs sm:text-sm text-slate-600">前往 <a href="https://colab.research.google.com/" target="_blank" rel="noopener" class="text-sky-700 font-semibold underline">Google Colab</a> 貼上並執行以下程式碼下載 JSON，再點右上角「匯入 JSON」即可：</p>
+        <pre class="bg-slate-900 text-slate-100 p-3.5 rounded-xl text-xs overflow-x-auto font-mono">${escapeHtml(pyCode)}</pre>
+        <div class="flex justify-end"><button type="button" id="btnCopyColabCode" class="px-3.5 py-2 text-xs font-semibold rounded-lg bg-slate-900 text-white">複製程式碼</button></div>
+      `;
+      document.getElementById("btnCopyColabCode").addEventListener("click", () => {
+        navigator.clipboard.writeText(pyCode).then(() => showToast("已複製 Colab 程式碼！"));
+      });
+    }
+
+    function loadDemoData() {
+      state.isDemoMode = true;
+      setApiStatus("warn", "範例展示模式");
+      showBanner("info", `<i data-lucide="info" class="w-4 h-4 shrink-0 mt-0.5"></i><div>目前為<strong>範例測試資料</strong>，可預覽「出流管制／水保」與「設計監造」賽道切換與 22 縣市篩選；實際使用請下載 HTML 檔於瀏覽器開啟。</div>`);
+      const demo = [
+        { date: "20261202", unit_id: "3.97.10", unit_name: "高雄市政府水利局", job_number: "115-HYD-021", brief: { type: "經公開評選或公開徵求之限制性招標公告", title: "高雄市岡山區工業開發基地出流管制計畫書審查與排水規劃委託專業服務", category: "勞務類-865-管理顧問服務" } },
+        { date: "20261202", unit_id: "3.95.61", unit_name: "臺南市佳里區公所", job_number: "115091", brief: { type: "經公開評選或公開徵求之限制性招標公告", title: "116年佳里區道路暨附屬設施工程委託設計監造技術服務(開口契約)", category: "勞務類-8672-工程服務" } },
+        { date: "20261202", unit_id: "3.76.53", unit_name: "屏東縣政府水利處", job_number: "115-PT-SWC03", brief: { type: "公開招標公告", title: "116年度屏東縣山坡地水土保持計畫審查及現地巡查輔導勞務案", category: "勞務類-911-政府行政服務" } },
+        { date: "20261202", unit_id: "3.97.6.15", unit_name: "高雄市立溪埔國民中學", job_number: "XP1150205", brief: { type: "公開取得報價單或企劃書公告", title: "115年溪埔國中跑道及周邊設施整建工程委託設計監造勞務採購", category: "勞務類-8671-建築服務" } }
+      ];
+      state.rawRecords = demo;
+      state.parsedTenders = demo.map(parseRecordToTender).filter(Boolean);
+      document.getElementById("kpiLatestDate").textContent = "2026-12-02";
+      document.getElementById("kpiQueryRange").textContent = "範例模式";
+      document.getElementById("kpiTotalRaw").textContent = `範例資料 ${demo.length} 筆`;
+      state.currentPage = 1;
+      applyFiltersAndRender();
+      lucide.createIcons();
+    }
+
+    function buildDateRangeYmd(startStr, endStr) {
+      const sDate = new Date(startStr), eDate = new Date(endStr);
+      if (isNaN(sDate) || isNaN(eDate)) return [];
+      const from = sDate <= eDate ? sDate : eDate;
+      const to = sDate <= eDate ? eDate : sDate;
+      if (Math.round((to - from) / 86400000) + 1 > 14) {
+        showToast("單次查詢區間建議不超過 14 天，已自動取結束日前 14 天");
+        from.setTime(to.getTime() - 13 * 86400000);
+      }
+      const list = [];
+      for (let dt = new Date(to); dt >= from; dt.setDate(dt.getDate() - 1)) list.push(dt.toISOString().slice(0, 10).replace(/-/g, ""));
+      return list;
+    }
+
+    document.getElementById("btnFetchRange").addEventListener("click", () => {
+      const sVal = document.getElementById("startDateInput").value;
+      const eVal = document.getElementById("endDateInput").value || sVal;
+      if (!sVal) { showToast("請先選擇開始與結束日期"); return; }
+      const list = buildDateRangeYmd(sVal, eVal);
+      if (list.length) loadDates(list);
+    });
+
+    function fetchRecentNDays(n) {
+      const baseVal = document.getElementById("endDateInput").value || formatYmdToDash(state.latestDateStr) || new Date().toISOString().slice(0, 10);
+      const to = new Date(baseVal), from = new Date(to);
+      from.setDate(to.getDate() - (n - 1));
+      document.getElementById("startDateInput").value = from.toISOString().slice(0, 10);
+      document.getElementById("endDateInput").value = to.toISOString().slice(0, 10);
+      loadDates(buildDateRangeYmd(from.toISOString().slice(0, 10), to.toISOString().slice(0, 10)));
+    }
+
+    document.getElementById("btnFetch3Days").addEventListener("click", () => fetchRecentNDays(3));
+    document.getElementById("btnFetch7Days").addEventListener("click", () => fetchRecentNDays(7));
+    document.getElementById("btnBatchDetails").addEventListener("click", batchLoadPageDetails);
+    document.getElementById("btnExportCsv").addEventListener("click", exportCsv);
+    document.getElementById("btnDemoMode").addEventListener("click", loadDemoData);
+    document.getElementById("btnColabGuide").addEventListener("click", openColabGuide);
+    document.getElementById("jsonFileInput").addEventListener("change", e => {
+      if (e.target.files && e.target.files[0]) { handleJsonImport(e.target.files[0]); e.target.value = ""; }
+    });
+    document.getElementById("btnResetCity").addEventListener("click", () => {
+      state.selectedCity = "ALL"; state.currentPage = 1; applyFiltersAndRender();
+    });
+    document.querySelectorAll(".track-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        state.selectedTrack = btn.getAttribute("data-track");
+        document.querySelectorAll(".track-btn").forEach(b => {
+          const active = b === btn;
+          b.className = `track-btn px-3 py-1.5 text-xs font-semibold rounded-lg border transition ${active ? "bg-slate-900 text-white border-slate-900" : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"}`;
+        });
+        state.currentPage = 1;
+        applyFiltersAndRender();
+      });
+    });
+    document.getElementById("searchInput").addEventListener("input", e => {
+      state.searchText = e.target.value; state.currentPage = 1; applyFiltersAndRender();
+    });
+    document.getElementById("chkOpenOnly").addEventListener("change", e => {
+      state.openOnly = e.target.checked; state.currentPage = 1; applyFiltersAndRender();
+    });
+    document.getElementById("btnPrevPage").addEventListener("click", () => { if (state.currentPage > 1) { state.currentPage--; renderTable(); } });
+    document.getElementById("btnNextPage").addEventListener("click", () => {
+      const totalPages = Math.max(1, Math.ceil(state.filteredTenders.length / state.pageSize));
+      if (state.currentPage < totalPages) { state.currentPage++; renderTable(); }
+    });
+    document.getElementById("btnCloseModal").addEventListener("click", () => document.getElementById("detailModal").classList.add("hidden"));
+    document.getElementById("detailModal").addEventListener("click", e => { if (e.target.id === "detailModal") document.getElementById("detailModal").classList.add("hidden"); });
+
+    window.addEventListener("DOMContentLoaded", () => {
+      lucide.createIcons();
+      renderCountyButtons({});
+      initAndLoad();
+    });
+  </script>
+</body>
+</html>

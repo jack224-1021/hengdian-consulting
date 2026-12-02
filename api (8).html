@@ -1,0 +1,1459 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>恒典採購網決標雷達｜全台工程標得標廠商 API 查詢系統</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    body {
+      font-family: 'Inter', 'Noto Sans TC', -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+    .scrollbar-thin::-webkit-scrollbar {
+      height: 6px;
+      width: 6px;
+    }
+    .scrollbar-thin::-webkit-scrollbar-thumb {
+      background-color: #cbd5e1;
+      border-radius: 9999px;
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen">
+  <!-- Top Header -->
+  <header class="bg-slate-900 text-white border-b border-slate-800 sticky top-0 z-30">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-9 h-9 rounded-lg bg-amber-500 text-slate-950 flex items-center justify-center font-bold shadow-sm">
+          <i data-lucide="radar" class="w-5 h-5"></i>
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <h1 class="text-base sm:text-lg font-bold tracking-tight">採購網決標廠商查詢系統</h1>
+            <span class="px-2 py-0.5 text-[11px] font-semibold rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/30">
+              第一階段：工程標為主
+            </span>
+          </div>
+          <p class="text-xs text-slate-400">即時串接 g0v / 歐噴政府採購開放 API（pcc-api.openfun.app）｜全台灣 22 縣市一鍵篩選</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2 text-xs">
+        <span id="apiStatusBadge" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-800 text-slate-300 border border-slate-700">
+          <span class="w-2 h-2 rounded-full bg-slate-400 animate-pulse"></span>
+          準備連線 API...
+        </span>
+        <label for="jsonFileInput" class="cursor-pointer px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold transition">
+          匯入 JSON
+        </label>
+        <input id="jsonFileInput" type="file" accept=".json,application/json" class="hidden" />
+        <button id="btnColabGuide" type="button" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition">
+          Colab 抓檔教學
+        </button>
+        <button id="btnDemoMode" type="button" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition">
+          載入範例資料
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 py-5 space-y-5">
+    <!-- Control & Filter Bar -->
+    <section class="bg-white rounded-xl border border-slate-200 shadow-sm p-4 space-y-4">
+      <div class="flex flex-wrap items-end gap-3 justify-between">
+        <div class="flex flex-wrap items-end gap-3">
+          <div class="flex flex-wrap items-end gap-2">
+            <div>
+              <label for="startDateInput" class="block text-xs font-semibold text-slate-600 mb-1">開始日期</label>
+              <input id="startDateInput" type="date" class="px-2.5 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-slate-900" />
+            </div>
+            <span class="pb-2 text-slate-400 font-bold">~</span>
+            <div>
+              <label for="endDateInput" class="block text-xs font-semibold text-slate-600 mb-1">結束日期</label>
+              <input id="endDateInput" type="date" class="px-2.5 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-slate-900" />
+            </div>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button id="btnFetchRange" type="button" class="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold rounded-lg bg-slate-900 hover:bg-slate-800 text-white transition shadow-sm">
+              <i data-lucide="search" class="w-4 h-4"></i>
+              查詢期間得標廠商
+            </button>
+            <button id="btnFetch3Days" type="button" class="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 transition">
+              <i data-lucide="calendar-range" class="w-4 h-4"></i>
+              近 3 日
+            </button>
+            <button id="btnFetch7Days" type="button" class="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 transition">
+              近 7 日
+            </button>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <button id="btnBatchDetails" type="button" class="inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 transition">
+            <i data-lucide="coins" class="w-4 h-4"></i>
+            批次讀取目前頁決標金額與電話
+          </button>
+          <button id="btnExportCsv" type="button" class="inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white transition shadow-sm">
+            <i data-lucide="download" class="w-4 h-4"></i>
+            匯出 CSV (Excel)
+          </button>
+        </div>
+      </div>
+
+      <!-- Search & Phase 1 Scope Controls -->
+      <div class="grid grid-cols-1 md:grid-cols-12 gap-3 pt-2 border-t border-slate-100 items-center">
+        <div class="md:col-span-5 relative">
+          <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"></i>
+          <input id="searchInput" type="text" placeholder="搜尋得標廠商、統一編號、標案名稱或招標機關..." class="w-full pl-9 pr-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900" />
+        </div>
+
+        <div class="md:col-span-7 flex flex-wrap items-center gap-3 text-xs sm:text-sm">
+          <label class="inline-flex items-center gap-2 cursor-pointer select-none bg-slate-50 px-3 py-1.5 rounded-lg border border-slate-200">
+            <input id="chkEngineeringOnly" type="checkbox" checked class="w-4 h-4 rounded text-slate-900 focus:ring-slate-900" />
+            <span class="font-medium text-slate-700">僅顯示工程類標案（第一階段預設）</span>
+          </label>
+
+          <label class="inline-flex items-center gap-2 cursor-pointer select-none bg-slate-50 px-3 py-1.5 rounded-lg border border-slate-200">
+            <input id="chkExcludeIrrigation" type="checkbox" class="w-4 h-4 rounded text-slate-900 focus:ring-slate-900" />
+            <span class="font-medium text-slate-700">排除「農業部農田水利署」案件</span>
+          </label>
+        </div>
+      </div>
+
+      <!-- Error / Info Banner -->
+      <div id="alertBanner" class="hidden rounded-lg p-3 text-xs sm:text-sm flex items-start gap-2.5"></div>
+    </section>
+
+    <!-- KPI Summary Strip -->
+    <section class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <div class="bg-white rounded-xl border border-slate-200 p-3.5 shadow-sm">
+        <div class="text-xs text-slate-500 font-medium">API 最新收錄日期</div>
+        <div id="kpiLatestDate" class="text-lg sm:text-xl font-bold text-slate-900 mt-1">--</div>
+        <div id="kpiQueryRange" class="text-[11px] text-slate-400 mt-0.5">尚未查詢</div>
+      </div>
+      <div class="bg-white rounded-xl border border-slate-200 p-3.5 shadow-sm">
+        <div class="text-xs text-slate-500 font-medium">符合條件決標案件</div>
+        <div id="kpiAwardCount" class="text-lg sm:text-xl font-bold text-slate-900 mt-1">0 件</div>
+        <div id="kpiTotalRaw" class="text-[11px] text-slate-400 mt-0.5">當日總公告 0 筆</div>
+      </div>
+      <div class="bg-white rounded-xl border border-slate-200 p-3.5 shadow-sm">
+        <div class="text-xs text-slate-500 font-medium">不重複得標廠商數</div>
+        <div id="kpiVendorCount" class="text-lg sm:text-xl font-bold text-amber-600 mt-1">0 家</div>
+        <div class="text-[11px] text-slate-400 mt-0.5">已自動解析統編與名稱</div>
+      </div>
+      <div class="bg-white rounded-xl border border-slate-200 p-3.5 shadow-sm">
+        <div class="text-xs text-slate-500 font-medium">目前選定縣市</div>
+        <div id="kpiSelectedCity" class="text-lg sm:text-xl font-bold text-emerald-700 mt-1">全台灣</div>
+        <div id="kpiFilteredCount" class="text-[11px] text-slate-400 mt-0.5">顯示 0 筆</div>
+      </div>
+    </section>
+
+    <!-- Taiwan 22 Counties Interactive Selector -->
+    <section class="bg-white rounded-xl border border-slate-200 shadow-sm p-4 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <i data-lucide="map-pin" class="w-4 h-4 text-amber-600"></i>
+          <h2 class="text-sm font-bold text-slate-800">點選全台灣各縣市查看得標廠商</h2>
+        </div>
+        <button id="btnResetCity" type="button" class="text-xs font-medium text-slate-600 hover:text-slate-900 underline">
+          顯示全台灣所有縣市
+        </button>
+      </div>
+
+      <div id="countySelectorContainer" class="space-y-2.5"></div>
+    </section>
+
+    <!-- Results Table -->
+    <section class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+      <div class="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 bg-slate-50/70">
+        <div class="flex items-center gap-2">
+          <h2 class="text-sm font-bold text-slate-800">得標案件與廠商明細列表</h2>
+          <span id="tableCountBadge" class="px-2 py-0.5 text-xs font-semibold rounded-full bg-slate-200 text-slate-700">0 筆</span>
+        </div>
+        <div class="text-xs text-slate-500" id="paginationInfo">第 1 頁</div>
+      </div>
+
+      <div class="overflow-x-auto scrollbar-thin">
+        <table class="w-full text-left border-collapse min-w-[920px]">
+          <thead>
+            <tr class="bg-slate-100 text-slate-600 text-xs uppercase tracking-wider border-b border-slate-200">
+              <th class="py-2.5 px-3 font-semibold w-24">公告日 / 縣市</th>
+              <th class="py-2.5 px-3 font-semibold w-48">招標機關</th>
+              <th class="py-2.5 px-3 font-semibold">標案名稱與類別</th>
+              <th class="py-2.5 px-3 font-semibold w-60">參與廠商（🏆 得標／投標）</th>
+              <th class="py-2.5 px-3 font-semibold w-44">決標金額 / 聯絡資訊</th>
+              <th class="py-2.5 px-3 font-semibold w-40 text-right">開發操作</th>
+            </tr>
+          </thead>
+          <tbody id="tenderTableBody" class="divide-y divide-slate-100 text-sm">
+            <tr>
+              <td colspan="6" class="py-12 text-center text-slate-400 text-sm">
+                正在向採購網開放 API 讀取最新決標資料...
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <!-- Pagination -->
+      <div class="px-4 py-3 border-t border-slate-200 flex items-center justify-between bg-slate-50/50">
+        <button id="btnPrevPage" type="button" class="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed">
+          上一頁
+        </button>
+        <div id="pageNumbers" class="text-xs text-slate-600 font-medium">1 / 1</div>
+        <button id="btnNextPage" type="button" class="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed">
+          下一頁
+        </button>
+      </div>
+    </section>
+  </main>
+
+  <!-- Detail / Outreach Modal -->
+  <div id="detailModal" class="fixed inset-0 z-50 hidden bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-xl max-w-2xl w-full max-h-[88vh] flex flex-col overflow-hidden border border-slate-200">
+      <div class="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+        <h3 id="modalTitle" class="font-bold text-slate-900 text-base truncate pr-4">標案詳細資訊</h3>
+        <button id="btnCloseModal" type="button" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/70">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <div id="modalBody" class="p-5 overflow-y-auto space-y-4 text-sm text-slate-700"></div>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="fixed bottom-5 right-5 z-50 hidden px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs sm:text-sm font-medium shadow-lg flex items-center gap-2"></div>
+
+  <script>
+    const API_BASE = "https://pcc-api.openfun.app/api";
+
+    const REGION_GROUPS = [
+      {
+        label: "北部地區",
+        cities: ["基隆市", "臺北市", "新北市", "桃園市", "新竹市", "新竹縣"]
+      },
+      {
+        label: "中部地區",
+        cities: ["苗栗縣", "臺中市", "彰化縣", "南投縣", "雲林縣"]
+      },
+      {
+        label: "南部地區",
+        cities: ["嘉義市", "嘉義縣", "臺南市", "高雄市", "屏東縣"]
+      },
+      {
+        label: "東部與離島",
+        cities: ["宜蘭縣", "花蓮縣", "臺東縣", "澎湖縣", "金門縣", "連江縣"]
+      }
+    ];
+
+    const ALL_CITIES = REGION_GROUPS.flatMap(g => g.cities);
+
+    const CITY_ALIASES = {
+      "基隆市": ["基隆"],
+      "臺北市": ["台北", "臺北"],
+      "新北市": ["新北"],
+      "桃園市": ["桃園"],
+      "新竹市": ["新竹市"],
+      "新竹縣": ["新竹縣", "竹北", "竹東", "新豐", "湖口"],
+      "苗栗縣": ["苗栗"],
+      "臺中市": ["台中", "臺中"],
+      "彰化縣": ["彰化"],
+      "南投縣": ["南投"],
+      "雲林縣": ["雲林"],
+      "嘉義市": ["嘉義市"],
+      "嘉義縣": ["嘉義縣", "太保", "朴子", "民雄"],
+      "臺南市": ["台南", "臺南"],
+      "高雄市": ["高雄", "鳳山", "左營", "岡山", "楠梓", "小港", "旗山", "美濃"],
+      "屏東縣": ["屏東", "潮州", "東港", "恆春", "內埔"],
+      "宜蘭縣": ["宜蘭", "羅東", "蘇澳"],
+      "花蓮縣": ["花蓮"],
+      "臺東縣": ["台東", "臺東"],
+      "澎湖縣": ["澎湖", "馬公"],
+      "金門縣": ["金門", "金湖", "金寧", "金沙", "烈嶼"],
+      "連江縣": ["連江", "馬祖", "南竿", "北竿", "莒光", "東引"]
+    };
+
+    const state = {
+      latestDateStr: "",
+      rawRecords: [],
+      parsedAwards: [],
+      filteredAwards: [],
+      selectedCity: "ALL",
+      engineeringOnly: true,
+      excludeIrrigation: false,
+      searchText: "",
+      currentPage: 1,
+      pageSize: 20,
+      detailsCache: {},
+      customEmails: {},
+      isDemoMode: false
+    };
+
+    function showToast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.classList.remove("hidden");
+      clearTimeout(window.__toastTimer);
+      window.__toastTimer = setTimeout(() => {
+        el.classList.add("hidden");
+      }, 3000);
+    }
+
+    function setApiStatus(type, text) {
+      const badge = document.getElementById("apiStatusBadge");
+      const dotColor = type === "ok" ? "bg-emerald-400" : type === "loading" ? "bg-amber-400 animate-pulse" : "bg-rose-400";
+      badge.innerHTML = `<span class="w-2 h-2 rounded-full ${dotColor}"></span><span>${escapeHtml(text)}</span>`;
+    }
+
+    function showBanner(type, htmlMsg) {
+      const el = document.getElementById("alertBanner");
+      el.classList.remove("hidden", "bg-amber-50", "text-amber-900", "border-amber-200", "bg-rose-50", "text-rose-900", "border-rose-200", "bg-sky-50", "text-sky-900", "border-sky-200");
+      if (type === "error") {
+        el.classList.add("bg-rose-50", "text-rose-900", "border", "border-rose-200");
+      } else if (type === "warn") {
+        el.classList.add("bg-amber-50", "text-amber-900", "border", "border-amber-200");
+      } else {
+        el.classList.add("bg-sky-50", "text-sky-900", "border", "border-sky-200");
+      }
+      el.innerHTML = htmlMsg;
+    }
+
+    function hideBanner() {
+      document.getElementById("alertBanner").classList.add("hidden");
+    }
+
+    function escapeHtml(str) {
+      return String(str || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    function formatYmdToDash(ymd) {
+      const s = String(ymd || "").replace(/\D/g, "");
+      if (s.length !== 8) return ymd || "";
+      return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`;
+    }
+
+    function detectCity(unitName, title) {
+      const combined = `${unitName || ""} ${title || ""}`.replace(/台/g, "臺");
+      // Direct match first
+      for (const city of ALL_CITIES) {
+        if (combined.includes(city)) return city;
+      }
+      // Alias match
+      for (const [city, aliases] of Object.entries(CITY_ALIASES)) {
+        for (const alias of aliases) {
+          const normAlias = alias.replace(/台/g, "臺");
+          if (combined.includes(normAlias)) return city;
+        }
+      }
+      // Special check for 新竹 / 嘉義 without 市/縣
+      if (combined.includes("新竹")) return "新竹市";
+      if (combined.includes("嘉義")) return "嘉義市";
+      return "其他／中央機關";
+    }
+
+    function isEngineeringRecord(rec) {
+      const brief = rec.brief || {};
+      const cat = String(brief.category || "");
+      const title = String(brief.title || "");
+      if (cat.includes("工程")) return true;
+      if (cat.includes("財物") || cat.includes("勞務")) return false;
+      if (/(保全|清潔|清掃|環境維護|餐盒|午餐|印刷|印製|租賃|保險|活動|宣導|醫療|藥品|服裝|垃圾清運|除草)/.test(title)) return false;
+      return /(工程|新建|修繕|整建|改善|排水|道路|橋梁|護岸|邊坡|水保|管線|土木|建築|鋪面|景觀|擋土牆|防水|補強)/.test(title);
+    }
+
+    function parseCompanies(brief) {
+      const comp = (brief && brief.companies) || {};
+      const names = Array.isArray(comp.names) ? comp.names : [];
+      const ids = Array.isArray(comp.ids) ? comp.ids : [];
+      const nameKey = comp.name_key || {};
+      const list = [];
+      const seen = new Set();
+
+      names.forEach((n, idx) => {
+        const cleanName = String(n || "").trim();
+        if (!cleanName || seen.has(cleanName)) return;
+        seen.add(cleanName);
+        let taxId = ids[idx] || "";
+        const paths = Array.isArray(nameKey[cleanName]) ? nameKey[cleanName] : [];
+        const isWinner = paths.some(pt => { const t = String(pt); return t.includes("得標廠商") && !t.includes("未得標"); });
+        const hasKeyInfo = Object.keys(nameKey).length > 0;
+        list.push({ name: cleanName, taxId: String(taxId || "").trim(), isWinner, hasKeyInfo });
+      });
+      list.sort((a, b) => (b.isWinner ? 1 : 0) - (a.isWinner ? 1 : 0));
+
+      if (list.length === 0 && ids.length > 0) {
+        ids.forEach(id => {
+          list.push({ name: `統編 ${id}`, taxId: String(id) });
+        });
+      }
+      return list;
+    }
+
+    function parseRecordToAward(rec) {
+      const brief = rec.brief || {};
+      const type = String(brief.type || "");
+      if (!type.includes("決標") || type.includes("無法決標")) return null;
+
+      const unitName = String(rec.unit_name || "");
+      const title = String(brief.title || "");
+      const companies = parseCompanies(brief);
+      const city = detectCity(unitName, title);
+      const key = `${rec.unit_id || ""}__${rec.job_number || ""}`;
+
+      return {
+        key,
+        date: String(rec.date || ""),
+        unitId: String(rec.unit_id || ""),
+        unitName,
+        jobNumber: String(rec.job_number || ""),
+        title,
+        type,
+        category: String(brief.category || "未分類"),
+        isEngineering: isEngineeringRecord(rec),
+        city,
+        companies
+      };
+    }
+
+    async function fetchJsonWithTimeout(url, timeoutMs = 15000) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const res = await fetch(url, { signal: controller.signal });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return await res.json();
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    function extractLatestYmdFromInfo(info) {
+      if (!info || typeof info !== "object") return "";
+      const jsonStr = JSON.stringify(info);
+      const mDash = jsonStr.match(/(20\d{2})[-\/](\d{2})[-\/](\d{2})/);
+      if (mDash) return `${mDash[1]}${mDash[2]}${mDash[3]}`;
+      const mCompact = jsonStr.match(/(20\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])/);
+      if (mCompact) return `${mCompact[1]}${mCompact[2]}${mCompact[3]}`;
+      return "";
+    }
+
+    function sleep(ms) {
+      return new Promise(resolve => setTimeout(resolve, ms));
+    }
+
+    async function findLatestAvailableDateFallback() {
+      const base = new Date();
+      let lastErr = "";
+      for (let i = 0; i < 5; i++) {
+        const d = new Date(base);
+        d.setDate(base.getDate() - i);
+        const ymd = d.toISOString().slice(0, 10).replace(/-/g, "");
+        try {
+          const data = await fetchJsonWithTimeout(`${API_BASE}/listbydate?date=${ymd}`, 12000);
+          if (data && Array.isArray(data.records) && data.records.length > 0) {
+            return { ymd, data };
+          }
+        } catch (e) {
+          lastErr = e.message || "連線失敗";
+          if (lastErr.includes("429")) {
+            throw new Error("API 請求過於頻繁（HTTP 429），請稍候 10 秒後再按「查詢指定日期」");
+          }
+        }
+        await sleep(300);
+      }
+      if (lastErr) throw new Error(lastErr);
+      return null;
+    }
+
+    async function initAndLoad() {
+      const todayDash = new Date().toISOString().slice(0, 10);
+      if (!document.getElementById("startDateInput").value) {
+        document.getElementById("startDateInput").value = todayDash;
+      }
+      if (!document.getElementById("endDateInput").value) {
+        document.getElementById("endDateInput").value = todayDash;
+      }
+      setApiStatus("loading", "取得採購網最新日期中...");
+      try {
+        let latestRaw = "";
+        let infoErr = "";
+        try {
+          const info = await fetchJsonWithTimeout(`${API_BASE}/getinfo`, 12000);
+          latestRaw = extractLatestYmdFromInfo(info);
+        } catch (e) {
+          infoErr = e.message || "";
+        }
+
+        if (latestRaw.length === 8) {
+          state.latestDateStr = latestRaw;
+          document.getElementById("kpiLatestDate").textContent = formatYmdToDash(latestRaw);
+          document.getElementById("startDateInput").value = formatYmdToDash(latestRaw);
+          document.getElementById("endDateInput").value = formatYmdToDash(latestRaw);
+          await loadDates([latestRaw]);
+          return;
+        }
+
+        if (infoErr && infoErr.includes("429")) {
+          throw new Error("API 請求過於頻繁（HTTP 429），請稍候 10 秒後再按「查詢指定日期」");
+        }
+
+        setApiStatus("loading", "自動搜尋最近一個工作日決標資料...");
+        const found = await findLatestAvailableDateFallback();
+        if (found) {
+          state.latestDateStr = found.ymd;
+          document.getElementById("kpiLatestDate").textContent = formatYmdToDash(found.ymd);
+          document.getElementById("startDateInput").value = formatYmdToDash(found.ymd);
+          document.getElementById("endDateInput").value = formatYmdToDash(found.ymd);
+          await loadDates([found.ymd]);
+          return;
+        }
+        throw new Error(infoErr || "最近幾日查無公開決標資料或連線受限");
+      } catch (err) {
+        setApiStatus("error", "API 連線失敗");
+        renderCountyButtons({});
+        document.getElementById("tenderTableBody").innerHTML = `<tr><td colspan="6" class="py-10 text-center text-slate-500 text-sm">目前網路環境無法直接存取外部 API，您可點擊右上角「載入範例資料」體驗完整操作，或下載此 HTML 檔於一般瀏覽器開啟。</td></tr>`;
+        showBanner("warn", `
+          <i data-lucide="alert-triangle" class="w-4 h-4 shrink-0 mt-0.5"></i>
+          <div>
+            <strong>目前預覽視窗或網路環境無法直接連線外部 API（${escapeHtml(err.message)}）：</strong>請下載本 HTML 檔用瀏覽器直接開啟；若剛才連續重整太快觸發 API 短暫冷卻，請等 30 秒後點 <button type="button" id="btnRetryInit" class="underline font-bold text-amber-950 hover:text-rose-700">立即重試連線</button>，或改用右上角「Colab 抓檔教學」抓好 JSON 再「匯入 JSON」。
+            若您的公司網路環境限制外部 API 連線，可點擊右上角「載入範例資料」先體驗系統功能，或下載檔案後於一般網路環境開啟使用。
+          </div>
+        `);
+        lucide.createIcons();
+        const retryBtn = document.getElementById("btnRetryInit");
+        if (retryBtn) retryBtn.addEventListener("click", () => initAndLoad());
+      }
+    }
+
+    async function loadDates(ymdList) {
+      autoLoadToken++; // Cancel any running background detail fetches
+      state.isDemoMode = false;
+      hideBanner();
+      setApiStatus("loading", `讀取 ${ymdList.length} 日公告中...`);
+      const tbody = document.getElementById("tenderTableBody");
+      tbody.innerHTML = `<tr><td colspan="6" class="py-12 text-center text-slate-500 text-sm">正在從採購網 API 載入並分類全台 22 縣市決標工程資料...</td></tr>`;
+
+      try {
+        let allRaw = [];
+        let okDays = 0;
+        let lastErrMsg = "";
+        for (let i = 0; i < ymdList.length; i++) {
+          const ymd = ymdList[i];
+          setApiStatus("loading", `讀取 ${formatYmdToDash(ymd)}（${i + 1}/${ymdList.length}）...`);
+          let fetched = false;
+          for (let attempt = 0; attempt < 2 && !fetched; attempt++) {
+            try {
+              const data = await fetchJsonWithTimeout(`${API_BASE}/listbydate?date=${ymd}`, 25000);
+              if (data && Array.isArray(data.records)) {
+                allRaw = allRaw.concat(data.records);
+              }
+              okDays++;
+              fetched = true;
+            } catch (e) {
+              lastErrMsg = e.message || "連線逾時";
+              if (attempt === 0) await sleep(800);
+            }
+          }
+          if (i < ymdList.length - 1) await sleep(400);
+        }
+        if (okDays === 0) {
+          throw new Error(lastErrMsg || "無法取得該區間資料");
+        }
+        state.rawRecords = allRaw;
+
+        const awards = [];
+        const seenKeys = new Set();
+        for (const rec of allRaw) {
+          const parsed = parseRecordToAward(rec);
+          if (!parsed) continue;
+          const uniqueKey = `${parsed.date}_${parsed.key}`;
+          if (seenKeys.has(uniqueKey)) continue;
+          seenKeys.add(uniqueKey);
+          awards.push(parsed);
+        }
+
+        state.parsedAwards = awards;
+        state.currentPage = 1;
+        document.getElementById("kpiQueryRange").textContent = ymdList.length === 1
+          ? `查詢日期：${formatYmdToDash(ymdList[0])}`
+          : `彙整區間：${formatYmdToDash(ymdList[ymdList.length - 1])} ~ ${formatYmdToDash(ymdList[0])}`;
+        document.getElementById("kpiTotalRaw").textContent = `原始公告總計 ${allRaw.length.toLocaleString()} 筆`;
+
+        setApiStatus("ok", `已連線｜${formatYmdToDash(ymdList[0])}`);
+        applyFiltersAndRender();
+      } catch (err) {
+        setApiStatus("error", "讀取失敗");
+        showBanner("error", `
+          <i data-lucide="x-circle" class="w-4 h-4 shrink-0 mt-0.5"></i>
+          <div>讀取採購網資料失敗（${escapeHtml(err.message)}）。請確認日期是否為工作日或網路連線正常，亦可先按右上角「載入範例資料」檢視操作流程。</div>
+        `);
+        tbody.innerHTML = `<tr><td colspan="6" class="py-12 text-center text-slate-400 text-sm">讀取失敗，請重試或載入範例資料。</td></tr>`;
+        lucide.createIcons();
+      }
+    }
+
+    function applyFiltersAndRender() {
+      const kw = state.searchText.trim().toLowerCase();
+      // Step 1: Base filters (engineeringOnly, excludeIrrigation, searchText) BEFORE city filter so county counts stay accurate
+      const baseMatched = state.parsedAwards.filter(item => {
+        if (state.engineeringOnly && !item.isEngineering) return false;
+        if (state.excludeIrrigation && item.unitName.startsWith("農業部農田水利署")) return false;
+        if (kw) {
+          const compStr = item.companies.map(c => `${c.name} ${c.taxId}`).join(" ");
+          const hay = `${item.unitName} ${item.title} ${item.city} ${compStr}`.toLowerCase();
+          if (!hay.includes(kw)) return false;
+        }
+        return true;
+      });
+
+      // Compute city counts from baseMatched
+      const cityCounts = { "ALL": baseMatched.length, "其他／中央機關": 0 };
+      ALL_CITIES.forEach(c => { cityCounts[c] = 0; });
+      const uniqueVendors = new Set();
+
+      baseMatched.forEach(item => {
+        cityCounts[item.city] = (cityCounts[item.city] || 0) + 1;
+        item.companies.forEach(c => uniqueVendors.add(c.name));
+      });
+
+      // Step 2: City filter
+      state.filteredAwards = state.selectedCity === "ALL"
+        ? baseMatched
+        : baseMatched.filter(item => item.city === state.selectedCity);
+
+      // Update KPIs
+      document.getElementById("kpiAwardCount").textContent = `${baseMatched.length.toLocaleString()} 件`;
+      document.getElementById("kpiVendorCount").textContent = `${uniqueVendors.size.toLocaleString()} 家`;
+      document.getElementById("kpiSelectedCity").textContent = state.selectedCity === "ALL" ? "全台灣" : state.selectedCity;
+      document.getElementById("kpiFilteredCount").textContent = `目前顯示 ${state.filteredAwards.length.toLocaleString()} 筆`;
+
+      renderCountyButtons(cityCounts);
+      renderTable();
+    }
+
+    function renderCountyButtons(cityCounts) {
+      const container = document.getElementById("countySelectorContainer");
+      let html = `
+        <div class="flex flex-wrap items-center gap-1.5 pb-2 border-b border-slate-100">
+          <button type="button" data-city="ALL" class="city-btn px-3 py-1.5 rounded-lg text-xs font-semibold transition border ${
+            state.selectedCity === "ALL"
+              ? "bg-slate-900 text-white border-slate-900 shadow-sm"
+              : "bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200"
+          }">
+            全台灣 <span class="ml-1 opacity-80">(${cityCounts["ALL"] || 0})</span>
+          </button>
+          <button type="button" data-city="其他／中央機關" class="city-btn px-3 py-1.5 rounded-lg text-xs font-medium transition border ${
+            state.selectedCity === "其他／中央機關"
+              ? "bg-slate-900 text-white border-slate-900 shadow-sm"
+              : "bg-slate-50 hover:bg-slate-100 text-slate-600 border-slate-200"
+          }">
+            其他／未標明縣市中央機關 <span class="ml-1 opacity-80">(${cityCounts["其他／中央機關"] || 0})</span>
+          </button>
+        </div>
+      `;
+
+      REGION_GROUPS.forEach(group => {
+        html += `<div class="flex flex-wrap items-center gap-1.5">
+          <span class="text-[11px] font-bold text-slate-400 w-16 shrink-0">${group.label}</span>`;
+        group.cities.forEach(city => {
+          const cnt = cityCounts[city] || 0;
+          const active = state.selectedCity === city;
+          const baseStyle = active
+            ? "bg-amber-500 text-slate-950 border-amber-500 font-bold shadow-sm"
+            : cnt > 0
+              ? "bg-white hover:bg-amber-50 text-slate-800 border-slate-200 font-medium"
+              : "bg-slate-50 text-slate-400 border-slate-100";
+          html += `
+            <button type="button" data-city="${city}" class="city-btn px-2.5 py-1 rounded-md text-xs border transition ${baseStyle}">
+              ${city} <span class="ml-0.5 ${active ? "text-slate-900" : "text-slate-400"}">(${cnt})</span>
+            </button>
+          `;
+        });
+        html += `</div>`;
+      });
+
+      container.innerHTML = html;
+      container.querySelectorAll(".city-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+          state.selectedCity = btn.getAttribute("data-city");
+          state.currentPage = 1;
+          applyFiltersAndRender();
+        });
+      });
+    }
+
+    function renderTable() {
+      const tbody = document.getElementById("tenderTableBody");
+      const total = state.filteredAwards.length;
+      const totalPages = Math.max(1, Math.ceil(total / state.pageSize));
+      if (state.currentPage > totalPages) state.currentPage = totalPages;
+
+      const startIdx = (state.currentPage - 1) * state.pageSize;
+      const pageItems = state.filteredAwards.slice(startIdx, startIdx + state.pageSize);
+
+      document.getElementById("tableCountBadge").textContent = `${total} 筆`;
+      document.getElementById("paginationInfo").textContent = total === 0
+        ? "無符合資料"
+        : `顯示第 ${startIdx + 1} - ${Math.min(startIdx + pageItems.length, total)} 筆，共 ${total} 筆`;
+      document.getElementById("pageNumbers").textContent = `第 ${state.currentPage} / ${totalPages} 頁`;
+      document.getElementById("btnPrevPage").disabled = state.currentPage <= 1;
+      document.getElementById("btnNextPage").disabled = state.currentPage >= totalPages;
+
+      if (pageItems.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="6" class="py-12 text-center text-slate-400 text-sm">目前篩選條件下無得標案件，請嘗試切換其他縣市或取消篩選條件。</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = pageItems.map(item => {
+        const detail = state.detailsCache[item.key];
+        const resolvedEmail = state.customEmails[item.key] !== undefined
+          ? state.customEmails[item.key]
+          : ((detail && detail.vendorEmail) || "");
+
+        const amountHtml = detail
+          ? `<div class="font-bold text-emerald-700">${escapeHtml(detail.amount || "已讀取／未列金額")}</div>
+             ${detail.vendorPhone ? `<div class="text-xs text-slate-600 mt-0.5">電話：${escapeHtml(detail.vendorPhone)}</div>` : ""}
+             ${detail.vendorAddr ? `<div class="text-[11px] text-slate-400 truncate max-w-[170px]" title="${escapeHtml(detail.vendorAddr)}">${escapeHtml(detail.vendorAddr)}</div>` : ""}
+             <div class="mt-1">
+               <input type="email" data-email-key="${escapeHtml(item.key)}" value="${escapeHtml(resolvedEmail)}" placeholder="貼上或輸入廠商 Email" class="w-full px-2 py-1 text-[11px] border border-slate-300 rounded bg-white focus:outline-none focus:ring-1 focus:ring-amber-500" />
+             </div>`
+          : `<button type="button" data-action="fetch-detail" data-key="${escapeHtml(item.key)}" class="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded bg-slate-100 hover:bg-slate-200 text-slate-700 transition">
+               讀取金額與電話
+             </button>`;
+
+        const detailWinners = (detail && Array.isArray(detail.winnerNames)) ? detail.winnerNames : [];
+        const sortedCompanies = [...item.companies].map(c => {
+          const won = c.isWinner || detailWinners.some(w => w.includes(c.name) || c.name.includes(w));
+          const knownStatus = c.hasKeyInfo || detailWinners.length > 0;
+          return { ...c, won, knownStatus };
+        }).sort((a, b) => (b.won ? 1 : 0) - (a.won ? 1 : 0));
+
+        const vendorsHtml = sortedCompanies.length > 0
+          ? sortedCompanies.map(c => `
+              <div class="mb-1.5 last:mb-0">
+                <div class="flex flex-wrap items-center gap-1">
+                  ${c.won
+                    ? `<span class="inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] font-bold rounded bg-amber-100 text-amber-900 border border-amber-300 shrink-0">🏆 得標</span>`
+                    : (c.knownStatus ? `<span class="inline-flex items-center px-1.5 py-0.5 text-[10px] font-medium rounded bg-slate-100 text-slate-500 shrink-0">投標</span>` : "")}
+                  <button type="button" data-action="vendor-info" data-key="${escapeHtml(item.key)}" data-company="${escapeHtml(c.name)}" data-taxid="${escapeHtml(c.taxId || "")}" class="text-left font-semibold ${c.won ? "text-sky-800" : "text-slate-700"} hover:text-amber-600 hover:underline transition">
+                    ${escapeHtml(c.name)}
+                  </button>
+                </div>
+                ${c.taxId ? `<div class="mt-0.5"><span class="inline-block px-1.5 py-0.5 text-[10px] rounded bg-slate-100 text-slate-600 font-mono">${escapeHtml(c.taxId)}</span></div>` : ""}
+              </div>
+            `).join("")
+          : `<span class="text-xs text-slate-400">未列廠商（請點詳情）</span>`;
+
+        return `
+          <tr class="hover:bg-slate-50/90 transition align-top">
+            <td class="py-3 px-3 whitespace-nowrap">
+              <div class="text-xs font-mono text-slate-500">${escapeHtml(formatYmdToDash(item.date))}</div>
+              <span class="inline-block mt-1 px-2 py-0.5 text-[11px] font-semibold rounded-md bg-amber-100 text-amber-900">${escapeHtml(item.city)}</span>
+            </td>
+            <td class="py-3 px-3 text-xs text-slate-700 font-medium leading-relaxed">
+              ${escapeHtml(item.unitName)}
+            </td>
+            <td class="py-3 px-3">
+              <div class="font-semibold text-slate-900 text-sm leading-snug">${escapeHtml(item.title)}</div>
+              <div class="flex flex-wrap items-center gap-1.5 mt-1">
+                <span class="px-1.5 py-0.5 text-[10px] rounded bg-slate-100 text-slate-600">${escapeHtml(item.category)}</span>
+                <span class="text-[11px] text-slate-400 font-mono">#${escapeHtml(item.jobNumber)}</span>
+              </div>
+            </td>
+            <td class="py-3 px-3 text-xs leading-relaxed">
+              ${vendorsHtml}
+            </td>
+            <td class="py-3 px-3 text-xs">
+              ${amountHtml}
+            </td>
+            <td class="py-3 px-3 text-right whitespace-nowrap">
+              <div class="flex items-center justify-end gap-1.5">
+                <button type="button" data-action="open-modal" data-key="${escapeHtml(item.key)}" class="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 transition">
+                  詳情
+                </button>
+                <button type="button" data-action="smart-gmail" data-key="${escapeHtml(item.key)}" data-gmail-btn="${escapeHtml(item.key)}" class="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-lg ${resolvedEmail ? "bg-emerald-600 hover:bg-emerald-700" : "bg-rose-600 hover:bg-rose-700"} text-white transition shadow-sm">
+                  ${resolvedEmail ? "一鍵開 Gmail 寄信" : "找信箱 / 開 Gmail"}
+                </button>
+              </div>
+            </td>
+          </tr>
+        `;
+      }).join("");
+
+      if (!state.isDemoMode && pageItems.some(it => !state.detailsCache[it.key])) {
+        autoLoadCurrentPageDetails(pageItems);
+      }
+
+      tbody.querySelectorAll("input[data-email-key]").forEach(inp => {
+        inp.addEventListener("input", e => {
+          const key = e.target.getAttribute("data-email-key");
+          const val = e.target.value.trim();
+          state.customEmails[key] = val;
+          const item = state.parsedAwards.find(x => x.key === key);
+          const gmailBtn = tbody.querySelector(`button[data-gmail-btn="${CSS.escape(key)}"]`);
+          if (gmailBtn) {
+            gmailBtn.textContent = val ? "一鍵開 Gmail 寄信" : "找信箱 / 開 Gmail";
+            gmailBtn.className = `inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-lg ${val ? "bg-emerald-600 hover:bg-emerald-700" : "bg-rose-600 hover:bg-rose-700"} text-white transition shadow-sm`;
+          }
+        });
+      });
+
+      tbody.querySelectorAll("button[data-action]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const action = btn.getAttribute("data-action");
+          const key = btn.getAttribute("data-key");
+          const item = state.parsedAwards.find(x => x.key === key);
+          if (!item) return;
+          if (action === "fetch-detail") {
+            fetchTenderDetail(item, btn);
+          } else if (action === "open-modal") {
+            openDetailModal(item);
+          } else if (action === "smart-gmail") {
+            handleSmartGmail(item, btn);
+          } else if (action === "vendor-info") {
+            const cname = btn.getAttribute("data-company") || "";
+            const ctax = btn.getAttribute("data-taxid") || "";
+            openVendorInfoModal(item, cname, ctax);
+          }
+        });
+      });
+    }
+
+    function extractDetailFields(detailObj, companyNames = []) {
+      if (!detailObj) return {};
+      let amount = "";
+      let awardDate = "";
+      let vendorPhone = "";
+      let vendorAddr = "";
+      let unitContact = "";
+      let unitPhone = "";
+      let pccUrl = detailObj.url || "";
+
+      // Find winning bidder prefix e.g. "投標廠商:投標廠商1" where 是否得標 is "是" or name matches
+      const entries = Object.entries(detailObj);
+      let winningPrefix = "";
+      for (const [k, v] of entries) {
+        const val = String(v || "").trim();
+        if (k.includes("是否得標") && val.includes("是")) {
+          winningPrefix = k.replace(/:是否得標.*$/, "");
+          break;
+        }
+        if (!winningPrefix && companyNames.length > 0 && k.includes("廠商名稱") && companyNames.some(cn => val.includes(cn))) {
+          winningPrefix = k.replace(/:廠商名稱.*$/, "");
+        }
+      }
+
+      for (const [k, v] of entries) {
+        const val = String(v || "").trim();
+        if (!val) continue;
+        if (!amount && k.includes("總決標金額")) amount = val;
+        if (!awardDate && k.includes("決標日期")) awardDate = val;
+        if (!unitContact && k.includes("聯絡人")) unitContact = val;
+        if (!unitPhone && k.includes("機關資料") && k.includes("聯絡電話")) unitPhone = val;
+        if (winningPrefix && k.startsWith(winningPrefix)) {
+          if (!vendorPhone && k.includes("廠商電話")) vendorPhone = val;
+          if (!vendorAddr && k.includes("廠商地址")) vendorAddr = val;
+        }
+      }
+
+      let vendorEmail = "";
+      const emailRegex = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/;
+
+      // Secondary fallbacks if still empty
+      for (const [k, v] of entries) {
+        const val = String(v || "").trim();
+        if (!val) continue;
+        if (!amount && k.includes("決標金額") && !k.includes("原契約")) amount = val;
+        if (!vendorPhone && k.includes("廠商電話")) vendorPhone = val;
+        if (!vendorAddr && k.includes("廠商地址")) vendorAddr = val;
+        if (!vendorEmail && !k.includes("機關資料") && (k.includes("電子郵件") || k.toLowerCase().includes("email"))) {
+          const m = val.match(emailRegex);
+          if (m) vendorEmail = m[0];
+        }
+      }
+
+      const winnerNames = [];
+      const winPrefixes = new Set();
+      for (const [k, v] of entries) {
+        const val = String(v || "").trim();
+        if (k.includes("是否得標") && val.includes("是")) {
+          winPrefixes.add(k.replace(/:是否得標.*$/, ""));
+        }
+        if (k.includes("得標廠商") && !k.includes("未得標") && k.endsWith(":得標廠商") && val) {
+          winnerNames.push(val);
+        }
+      }
+      for (const [k, v] of entries) {
+        for (const pref of winPrefixes) {
+          if (k === `${pref}:廠商名稱` && String(v || "").trim()) {
+            winnerNames.push(String(v).trim());
+          }
+        }
+      }
+      return { amount, awardDate, vendorPhone, vendorAddr, vendorEmail, unitContact, unitPhone, pccUrl, winnerNames, raw: detailObj };
+    }
+
+    async function fetchTenderDetail(item, btnEl) {
+      if (state.detailsCache[item.key]) return state.detailsCache[item.key];
+      if (state.isDemoMode) {
+        state.detailsCache[item.key] = {
+          amount: "18,650,000 元",
+          awardDate: formatYmdToDash(item.date),
+          vendorPhone: "07-7428899",
+          vendorAddr: "高雄市鳳山區光遠路168號",
+          unitContact: "工務課承辦",
+          unitPhone: "07-3368333",
+          pccUrl: "https://web.pcc.gov.tw/"
+        };
+        renderTable();
+        return state.detailsCache[item.key];
+      }
+
+      if (btnEl) {
+        btnEl.disabled = true;
+        btnEl.textContent = "讀取中...";
+      }
+      const url = `${API_BASE}/tender?unit_id=${encodeURIComponent(item.unitId)}&job_number=${encodeURIComponent(item.jobNumber)}`;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const data = await fetchJsonWithTimeout(url, 15000);
+          const records = Array.isArray(data.records) ? data.records : [];
+          const awardRec = records.find(r => r.brief && String(r.brief.type || "").includes("決標")) || records[records.length - 1];
+          const parsed = extractDetailFields(awardRec ? awardRec.detail : {}, item.companies.map(c => c.name));
+          if (awardRec && awardRec.url && !parsed.pccUrl) parsed.pccUrl = awardRec.url;
+          state.detailsCache[item.key] = parsed;
+          renderTable();
+          return parsed;
+        } catch (err) {
+          if (attempt === 0) {
+            await sleep(1200);
+            continue;
+          }
+          showToast("API 暫時忙碌（請求過於頻繁），請稍候幾秒再重試");
+          if (btnEl) {
+            btnEl.disabled = false;
+            btnEl.textContent = "重試讀取";
+          }
+          return null;
+        }
+      }
+    }
+
+    let autoLoadToken = 0;
+    async function autoLoadCurrentPageDetails(pageItems) {
+      const myToken = ++autoLoadToken;
+      const pending = pageItems.filter(it => !state.detailsCache[it.key] && !it._loading);
+      if (pending.length === 0) return;
+
+      let consecutiveFails = 0;
+      for (const item of pending) {
+        if (myToken !== autoLoadToken) return;
+        item._loading = true;
+        try {
+          const url = `${API_BASE}/tender?unit_id=${encodeURIComponent(item.unitId)}&job_number=${encodeURIComponent(item.jobNumber)}`;
+          const data = await fetchJsonWithTimeout(url, 15000);
+          const records = Array.isArray(data.records) ? data.records : [];
+          const awardRec = records.find(r => r.brief && String(r.brief.type || "").includes("決標")) || records[records.length - 1];
+          const parsed = extractDetailFields(awardRec ? awardRec.detail : {}, item.companies.map(c => c.name));
+          if (awardRec && awardRec.url && !parsed.pccUrl) parsed.pccUrl = awardRec.url;
+          state.detailsCache[item.key] = parsed;
+          consecutiveFails = 0;
+          if (myToken === autoLoadToken) renderTable();
+        } catch (_) {
+          consecutiveFails++;
+          if (consecutiveFails >= 2) {
+            item._loading = false;
+            return;
+          }
+        } finally {
+          item._loading = false;
+        }
+        await sleep(900);
+      }
+    }
+
+    async function batchLoadPageDetails() {
+      const startIdx = (state.currentPage - 1) * state.pageSize;
+      const pageItems = state.filteredAwards.slice(startIdx, startIdx + state.pageSize);
+      const pending = pageItems.filter(it => !state.detailsCache[it.key]);
+      if (pending.length === 0) {
+        showToast("本頁所有案件皆已讀取決標金額與詳情");
+        return;
+      }
+      const btn = document.getElementById("btnBatchDetails");
+      btn.disabled = true;
+      showToast(`開始批次讀取本頁 ${pending.length} 筆決標金額...`);
+      for (const item of pending) {
+        await fetchTenderDetail(item, null);
+      }
+      btn.disabled = false;
+      showToast("本頁決標金額與廠商電話讀取完成！");
+    }
+
+    async function openVendorInfoModal(item, companyName, taxId) {
+      const modal = document.getElementById("detailModal");
+      const titleEl = document.getElementById("modalTitle");
+      const bodyEl = document.getElementById("modalBody");
+      titleEl.textContent = `廠商基本資料｜${companyName}`;
+      modal.classList.remove("hidden");
+      bodyEl.innerHTML = `<div class="py-8 text-center text-slate-500">正在向經濟部商工登記開放 API 查詢「${escapeHtml(companyName)}」基本資料...</div>`;
+
+      const detail = state.detailsCache[item.key] || {};
+      let compData = null;
+
+      try {
+        if (taxId && /^\d{8}$/.test(taxId)) {
+          const res = await fetchJsonWithTimeout(`https://company.g0v.ronny.tw/api/show/${taxId}`, 10000);
+          if (res && res.data) compData = res.data;
+        }
+        if (!compData && companyName) {
+          const res = await fetchJsonWithTimeout(`https://company.g0v.ronny.tw/api/search?q=${encodeURIComponent(companyName)}`, 10000);
+          if (res && Array.isArray(res.data) && res.data.length > 0) {
+            compData = res.data[0];
+          }
+        }
+      } catch (_) {}
+
+      const rep = (compData && (compData["代表人姓名"] || compData["負責人姓名"])) || "未載明";
+      const status = (compData && (compData["公司狀況"] || compData["商業狀況"] || compData["現況"])) || "請參考商工登記";
+      const capital = (compData && (compData["資本總額(元)"] || compData["實收資本額(元)"] || compData["資本額(元)"])) ? `${Number(compData["資本總額(元)"] || compData["實收資本額(元)"] || compData["資本額(元)"]).toLocaleString()} 元` : "未載明";
+      const addr = (compData && (compData["公司所在地"] || compData["地址"])) || detail.vendorAddr || "未載明";
+      const regOrg = (compData && compData["登記機關"]) || "經濟部／縣市政府";
+      const bizItems = (compData && Array.isArray(compData["所營事業資料"]))
+        ? compData["所營事業資料"].slice(0, 6).map(x => Array.isArray(x) ? x.join(" ") : (x["營業項目"] || JSON.stringify(x))).join("<br>")
+        : "請點下方連結查看完整營業項目";
+
+      const g0vPageUrl = taxId ? `https://company.g0v.ronny.tw/id/${encodeURIComponent(taxId)}` : `https://company.g0v.ronny.tw/index/search?q=${encodeURIComponent(companyName)}`;
+      const googleEmailUrl = `https://www.google.com/search?q=${encodeURIComponent(`"${companyName}" email OR "@"`)}`;
+
+      bodyEl.innerHTML = `
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50 p-4 rounded-xl border border-slate-200 text-xs sm:text-sm">
+          <div><span class="text-slate-400">公司／商號名稱：</span><strong class="text-slate-900">${escapeHtml(companyName)}</strong></div>
+          <div><span class="text-slate-400">統一編號：</span><strong class="font-mono text-slate-900">${escapeHtml(taxId || (compData && compData["統一編號"]) || "未列")}</strong></div>
+          <div><span class="text-slate-400">負責人／代表人：</span><strong class="text-slate-800">${escapeHtml(rep)}</strong></div>
+          <div><span class="text-slate-400">登記現況：</span><strong class="text-emerald-700">${escapeHtml(status)}</strong></div>
+          <div><span class="text-slate-400">資本額：</span><strong>${escapeHtml(capital)}</strong></div>
+          <div><span class="text-slate-400">採購網電話：</span><strong>${escapeHtml(detail.vendorPhone || "尚未讀取或未載明")}</strong></div>
+          <div class="sm:col-span-2"><span class="text-slate-400">登記地址：</span><strong>${escapeHtml(addr)}</strong></div>
+          <div class="sm:col-span-2"><span class="text-slate-400">登記機關：</span><span>${escapeHtml(regOrg)}</span></div>
+        </div>
+        <div>
+          <h4 class="text-xs font-bold text-slate-500 uppercase mb-1.5">主要營業項目（節錄）</h4>
+          <div class="bg-white border border-slate-200 rounded-xl p-3 text-xs text-slate-700 leading-relaxed">${bizItems}</div>
+        </div>
+        <div class="flex flex-wrap items-center justify-end gap-2 pt-2">
+          <a href="${escapeHtml(g0vPageUrl)}" target="_blank" rel="noopener" class="px-3 py-2 text-xs font-medium rounded-lg border border-slate-300 hover:bg-slate-50 text-slate-700">台灣公司資料頁</a>
+          <a href="${escapeHtml(googleEmailUrl)}" target="_blank" rel="noopener" class="px-3 py-2 text-xs font-medium rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900">Google 搜尋 Email</a>
+          <button type="button" id="vendorModalGmailBtn" class="px-3.5 py-2 text-xs font-semibold rounded-lg bg-rose-600 hover:bg-rose-700 text-white">找信箱 / 開 Gmail</button>
+        </div>
+      `;
+
+      document.getElementById("vendorModalGmailBtn").addEventListener("click", () => handleSmartGmail(item, null));
+    }
+
+    async function openDetailModal(item) {
+      const modal = document.getElementById("detailModal");
+      const titleEl = document.getElementById("modalTitle");
+      const bodyEl = document.getElementById("modalBody");
+      titleEl.textContent = item.title;
+      modal.classList.remove("hidden");
+
+      let detail = state.detailsCache[item.key];
+      if (!detail) {
+        bodyEl.innerHTML = `<div class="py-8 text-center text-slate-500">正在讀取完整決標公告內容...</div>`;
+        detail = await fetchTenderDetail(item, null);
+      }
+
+      const vendorList = item.companies.map(c =>
+        `<li class="flex items-center justify-between gap-2 py-1.5 border-b border-slate-100 last:border-0">
+           <span><strong>${escapeHtml(c.name)}</strong> ${c.taxId ? `（統編：${escapeHtml(c.taxId)}）` : ""}</span>
+           <a href="https://www.google.com/search?q=${encodeURIComponent(`"${c.name}" email OR "@"`)} " target="_blank" rel="noopener" class="text-xs px-2 py-1 rounded bg-amber-50 text-amber-800 hover:bg-amber-100 font-medium">搜尋 Email</a>
+         </li>`
+      ).join("") || `<li class="text-slate-400">無廠商資料</li>`;
+
+      bodyEl.innerHTML = `
+        <div class="grid grid-cols-2 gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200 text-xs">
+          <div><span class="text-slate-400">招標機關：</span><strong class="text-slate-800">${escapeHtml(item.unitName)}</strong></div>
+          <div><span class="text-slate-400">歸屬縣市：</span><strong class="text-amber-700">${escapeHtml(item.city)}</strong></div>
+          <div><span class="text-slate-400">決標金額：</span><strong class="text-emerald-700">${escapeHtml((detail && detail.amount) || "未揭露")}</strong></div>
+          <div><span class="text-slate-400">決標／公告日：</span><strong>${escapeHtml((detail && detail.awardDate) || formatYmdToDash(item.date))}</strong></div>
+          <div><span class="text-slate-400">廠商電話：</span><strong>${escapeHtml((detail && detail.vendorPhone) || "未載明")}</strong></div>
+          <div><span class="text-slate-400">廠商地址：</span><strong>${escapeHtml((detail && detail.vendorAddr) || "未載明")}</strong></div>
+        </div>
+        <div>
+          <h4 class="text-xs font-bold text-slate-500 uppercase mb-1.5">得標廠商清單</h4>
+          <ul class="bg-white border border-slate-200 rounded-xl px-3 py-1">${vendorList}</ul>
+        </div>
+        <div class="flex flex-wrap items-center justify-end gap-2 pt-2">
+          ${detail && detail.pccUrl ? `<a href="${escapeHtml(detail.pccUrl)}" target="_blank" rel="noopener" class="px-3 py-2 text-xs font-medium rounded-lg border border-slate-300 hover:bg-slate-50 text-slate-700">前往政府採購網原公告</a>` : ""}
+          <button type="button" id="modalGmailBtn" class="px-3.5 py-2 text-xs font-semibold rounded-lg bg-rose-600 hover:bg-rose-700 text-white">找信箱 / 一鍵開 Gmail 寄信</button>
+        </div>
+      `;
+
+      document.getElementById("modalGmailBtn").addEventListener("click", () => handleSmartGmail(item, null));
+    }
+
+    function copyTextFallback(text) {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        return navigator.clipboard.writeText(text).catch(() => {
+          const ta = document.createElement("textarea");
+          ta.value = text;
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand("copy");
+          document.body.removeChild(ta);
+        });
+      }
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+      return Promise.resolve();
+    }
+
+    function buildOutreachPayload(item) {
+      const detail = state.detailsCache[item.key] || {};
+      const detailWinners = Array.isArray(detail.winnerNames) ? detail.winnerNames : [];
+      const winComp = item.companies.find(c => c.isWinner || detailWinners.some(w => w.includes(c.name) || c.name.includes(w))) || item.companies[0];
+      const compName = (winComp && winComp.name) ? winComp.name : "得標廠商";
+      const subject = `恭賀 ${compName} 得標「${item.title}」— 開工計畫與文書內業協力支援（恒典管理顧問有限公司）`;
+      const body = `${compName} 工務部／採購主管 您好：\n\n恭賀 ${compName} 近日順利得標「${item.unitName}－${item.title}」！\n我們是恒典管理顧問有限公司，專精於協助營造廠分擔得標後的「施工計畫、品質計畫、職業安全衛生計畫、交維計畫」撰寫送審，以及施工日誌、施工照片分類建檔、估驗請款與竣工結算文書內業外包支援，讓 ${compName} 工務團隊能專注於現場施工與進度控管，無須增加固定人事編制。\n\n若本案近期急需趕辦開工文件或補充內業人力，歡迎隨時與張經理聯繫洽談配合方式。\n\n順頌商祺\n\n張經理｜恒典管理顧問有限公司（統編：60320811）\n手機：0908-572-881｜官方 LINE：@144hombm\n公司官網：https://jack224-1021.github.io/hengdian-consulting/`;
+      return { compName, subject, body };
+    }
+
+    function buildGmailComposeUrl(item, email = "") {
+      const { subject, body } = buildOutreachPayload(item);
+      return `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(email || "")}&su=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+    }
+
+    async function handleSmartGmail(item, btnEl) {
+      let email = state.customEmails[item.key] !== undefined ? state.customEmails[item.key] : "";
+      if (!email) {
+        let detail = state.detailsCache[item.key];
+        if (!detail && !state.isDemoMode) {
+          if (btnEl) {
+            btnEl.disabled = true;
+            btnEl.textContent = "查詢信箱中...";
+          }
+          detail = await fetchTenderDetail(item, null);
+          if (btnEl) btnEl.disabled = false;
+        }
+        email = (detail && detail.vendorEmail) ? detail.vendorEmail : "";
+      }
+
+      if (email) {
+        window.open(buildGmailComposeUrl(item, email), "_blank", "noopener");
+        showToast(`已帶入 ${email} 開啟 Gmail 寄信！`);
+        return;
+      }
+
+      // If no Email found in PCC, open Google Search for contractor Email AND show quick paste-and-send modal
+      const compName = (item.companies[0] && item.companies[0].name) ? item.companies[0].name : item.unitName;
+      const googleSearchUrl = `https://www.google.com/search?q=${encodeURIComponent(`"${compName}" email OR "@"`)}`;
+      window.open(googleSearchUrl, "_blank", "noopener");
+
+      const modal = document.getElementById("detailModal");
+      const titleEl = document.getElementById("modalTitle");
+      const bodyEl = document.getElementById("modalBody");
+      titleEl.textContent = `找信箱並寄信給：${compName}`;
+      modal.classList.remove("hidden");
+
+      bodyEl.innerHTML = `
+        <div class="bg-amber-50 border border-amber-200 rounded-xl p-3.5 text-xs sm:text-sm text-amber-900">
+          採購網公開資料未列出 <strong>${escapeHtml(compName)}</strong> 的 Email，已為您開啟 Google 搜尋分頁尋找該公司信箱。找到後請直接貼在下方，即可一鍵開啟 Gmail 寄出！
+        </div>
+        <div class="space-y-2">
+          <label class="block text-xs font-semibold text-slate-700">貼上找到的廠商 Email：</label>
+          <input id="quickEmailInput" type="email" placeholder="例如：service@company.com.tw" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-rose-500" />
+        </div>
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-2">
+          <a href="${escapeHtml(googleSearchUrl)}" target="_blank" rel="noopener" class="px-3 py-2 text-xs font-medium rounded-lg border border-slate-300 hover:bg-slate-50 text-slate-700">
+            重新開啟 Google 搜尋廠商 Email
+          </a>
+          <button type="button" id="btnQuickOpenGmail" class="px-4 py-2 text-xs sm:text-sm font-semibold rounded-lg bg-rose-600 hover:bg-rose-700 text-white shadow-sm">
+            一鍵開啟 Gmail 寄信
+          </button>
+        </div>
+      `;
+
+      document.getElementById("btnQuickOpenGmail").addEventListener("click", () => {
+        const val = document.getElementById("quickEmailInput").value.trim();
+        if (val) {
+          state.customEmails[item.key] = val;
+          renderTable();
+        }
+        window.open(buildGmailComposeUrl(item, val), "_blank", "noopener");
+      });
+    }
+
+    function copyOutreachText(item) {
+      const { compName, subject, body } = buildOutreachPayload(item);
+      const text = `主旨：${subject}\n\n${body}`;
+      copyTextFallback(text).then(() => {
+        showToast(`已複製「${compName}」專屬開發信！`);
+      });
+    }
+
+    function exportCsv() {
+      if (state.filteredAwards.length === 0) {
+        showToast("目前沒有可匯出的資料");
+        return;
+      }
+      const headers = ["公告日期", "縣市", "招標機關", "標案名稱", "標案代碼", "採購類別", "得標廠商", "統一編號", "決標金額", "廠商電話", "廠商Email", "廠商地址"];
+      const rows = state.filteredAwards.map(item => {
+        const d = state.detailsCache[item.key] || {};
+        const names = item.companies.map(c => c.name).join(" / ");
+        const ids = item.companies.map(c => c.taxId).filter(Boolean).join(" / ");
+        return [
+          formatYmdToDash(item.date),
+          item.city,
+          item.unitName,
+          item.title,
+          item.jobNumber,
+          item.category,
+          names,
+          ids,
+          d.amount || "",
+          d.vendorPhone || "",
+          (state.customEmails[item.key] !== undefined ? state.customEmails[item.key] : (d.vendorEmail || "")),
+          d.vendorAddr || ""
+        ].map(cell => `"${String(cell).replace(/"/g, '""')}"`).join(",");
+      });
+
+      const csvContent = "\uFEFF" + [headers.join(","), ...rows].join("\n");
+      const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `採購網工程決標名單_${state.selectedCity}_${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast(`已匯出 ${state.filteredAwards.length} 筆 CSV 名單`);
+    }
+
+    function loadDemoData() {
+      state.isDemoMode = true;
+      setApiStatus("warn", "範例展示模式");
+      showBanner("info", `
+        <i data-lucide="info" class="w-4 h-4 shrink-0 mt-0.5"></i>
+        <div>目前顯示的是<strong>範例測試資料</strong>，供您預覽全台縣市篩選、讀取金額與匯出功能；實際使用時請點擊「查詢指定日期」連線採購網開放 API。</div>
+      `);
+      const demo = [
+        { date: "20261124", unit_id: "3.97", unit_name: "高雄市政府水利局", job_number: "115-KL-001", brief: { type: "決標公告", title: "鳳山區區域排水護岸改善工程", category: "工程類", companies: { names: ["宏達營造有限公司"], ids: ["84123456"] } } },
+        { date: "20261124", unit_id: "3.95", unit_name: "臺南市政府工務局", job_number: "115-TN-018", brief: { type: "決標公告", title: "永康區中正路路面鋪設及排水溝整建工程", category: "工程類", companies: { names: ["永興土木包工業"], ids: ["72345678"] } } },
+        { date: "20261124", unit_id: "3.76.53", unit_name: "屏東縣政府水利處", job_number: "115-PT-009", brief: { type: "決標公告", title: "萬丹鄉農田排水溝渠及版橋新建工程", category: "工程類", companies: { names: ["屏南營造股份有限公司"], ids: ["91234567"] } } },
+        { date: "20261124", unit_id: "3.79", unit_name: "臺北市政府工務局新建工程處", job_number: "115-TP-102", brief: { type: "決標公告", title: "大安區老舊校舍耐震補強及防水工程", category: "工程類", companies: { names: ["北城甲級營造股份有限公司"], ids: ["22334455"] } } },
+        { date: "20261124", unit_id: "3.87", unit_name: "臺中市政府建設局", job_number: "115-TC-044", brief: { type: "決標公告", title: "大里區公園滯洪池及景觀步道工程", category: "工程類", companies: { names: ["中台灣工程有限公司"], ids: ["55667788"] } } },
+        { date: "20261124", unit_id: "3.76.62", unit_name: "澎湖縣政府工務處", job_number: "115-PH-003", brief: { type: "決標公告", title: "馬公市漁港碼頭護岸修繕工程", category: "工程類", companies: { names: ["菊島營造有限公司"], ids: ["66778899"] } } }
+      ];
+      state.rawRecords = demo;
+      state.parsedAwards = demo.map(parseRecordToAward).filter(Boolean);
+      document.getElementById("kpiLatestDate").textContent = "2026-11-24";
+      document.getElementById("kpiQueryRange").textContent = "範例模式";
+      document.getElementById("kpiTotalRaw").textContent = `範例資料 ${demo.length} 筆`;
+      state.currentPage = 1;
+      applyFiltersAndRender();
+      lucide.createIcons();
+    }
+
+    function handleJsonImport(file) {
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = e => {
+        try {
+          const parsed = JSON.parse(e.target.result);
+          const records = Array.isArray(parsed) ? parsed : (Array.isArray(parsed.records) ? parsed.records : []);
+          if (records.length === 0) {
+            showToast("JSON 檔案中找不到 records 決標資料");
+            return;
+          }
+          state.isDemoMode = false;
+          state.rawRecords = records;
+          const awards = [];
+          const seenKeys = new Set();
+          for (const rec of records) {
+            const item = parseRecordToAward(rec);
+            if (!item) continue;
+            const uk = `${item.date}_${item.key}`;
+            if (seenKeys.has(uk)) continue;
+            seenKeys.add(uk);
+            awards.push(item);
+            if (rec._detail) {
+              state.detailsCache[item.key] = extractDetailFields(rec._detail);
+            }
+          }
+          state.parsedAwards = awards;
+          state.currentPage = 1;
+          const dates = [...new Set(awards.map(a => a.date).filter(Boolean))].sort();
+          document.getElementById("kpiLatestDate").textContent = dates.length ? formatYmdToDash(dates[dates.length - 1]) : "已匯入";
+          document.getElementById("kpiQueryRange").textContent = `本地匯入 ${records.length} 筆原始公告`;
+          document.getElementById("kpiTotalRaw").textContent = `原始公告總計 ${records.length.toLocaleString()} 筆`;
+          setApiStatus("ok", "已匯入最新 JSON 資料");
+          hideBanner();
+          applyFiltersAndRender();
+          showToast(`成功匯入 ${awards.length} 筆決標案件！`);
+        } catch (err) {
+          showToast(`JSON 解析失敗：${err.message}`);
+        }
+      };
+      reader.readAsText(file, "utf-8");
+    }
+
+    function openColabGuide() {
+      const modal = document.getElementById("detailModal");
+      const titleEl = document.getElementById("modalTitle");
+      const bodyEl = document.getElementById("modalBody");
+      titleEl.textContent = "Google Colab 雲端抓取採購網最新資料（免安裝 Python）";
+      modal.classList.remove("hidden");
+
+      const pyCode = `import urllib.request, json
+
+info = json.loads(urllib.request.urlopen("https://pcc-api.openfun.app/api/getinfo").read().decode("utf-8"))
+latest_date = str(info.get("最新資料時間", "")).strip()
+print("採購網最新收錄日期:", latest_date)
+
+data = json.loads(urllib.request.urlopen(f"https://pcc-api.openfun.app/api/listbydate?date={latest_date}").read().decode("utf-8"))
+out_file = f"pcc_awards_{latest_date}.json"
+with open(out_file, "w", encoding="utf-8") as f:
+    json.dump(data, f, ensure_ascii=False)
+
+from google.colab import files
+files.download(out_file)`;
+
+      bodyEl.innerHTML = `
+        <p class="text-xs sm:text-sm text-slate-600 leading-relaxed">
+          若您的公司電腦或目前預覽視窗無法直接連線外部 API，只要打開 <a href="https://colab.research.google.com/" target="_blank" rel="noopener" class="text-amber-700 font-semibold underline">Google Colab</a> 新增筆記本，貼上以下程式碼執行，就會自動下載最新一日的採購網 JSON 檔；接著點本系統右上角「匯入 JSON」即可顯示全台灣 22 縣市最新得標廠商。
+        </p>
+        <pre class="bg-slate-900 text-slate-100 p-3.5 rounded-xl text-xs overflow-x-auto leading-relaxed font-mono">${escapeHtml(pyCode)}</pre>
+        <div class="flex justify-end gap-2">
+          <button type="button" id="btnCopyColabCode" class="px-3.5 py-2 text-xs font-semibold rounded-lg bg-slate-900 hover:bg-slate-800 text-white">複製 Colab 程式碼</button>
+        </div>
+      `;
+      document.getElementById("btnCopyColabCode").addEventListener("click", () => {
+        copyTextFallback(pyCode).then(() => showToast("已複製 Colab 程式碼！"));
+      });
+    }
+
+    // Event Listeners
+    function buildDateRangeYmd(startStr, endStr) {
+      const sDate = new Date(startStr);
+      const eDate = new Date(endStr);
+      if (isNaN(sDate) || isNaN(eDate)) return [];
+      const from = sDate <= eDate ? sDate : eDate;
+      const to = sDate <= eDate ? eDate : sDate;
+      const diffDays = Math.round((to - from) / 86400000) + 1;
+      if (diffDays > 14) {
+        showToast("單次查詢區間建議不超過 14 天，已自動取結束日前 14 天");
+        from.setTime(to.getTime() - 13 * 86400000);
+      }
+      const list = [];
+      for (let dt = new Date(to); dt >= from; dt.setDate(dt.getDate() - 1)) {
+        list.push(dt.toISOString().slice(0, 10).replace(/-/g, ""));
+      }
+      return list;
+    }
+
+    document.getElementById("btnFetchRange").addEventListener("click", () => {
+      const startVal = document.getElementById("startDateInput").value;
+      const endVal = document.getElementById("endDateInput").value || startVal;
+      if (!startVal) {
+        showToast("請先選擇開始與結束日期");
+        return;
+      }
+      const ymdList = buildDateRangeYmd(startVal, endVal);
+      if (ymdList.length > 0) loadDates(ymdList);
+    });
+
+    function fetchRecentNDays(n) {
+      const baseVal = document.getElementById("endDateInput").value || formatYmdToDash(state.latestDateStr) || new Date().toISOString().slice(0, 10);
+      const to = new Date(baseVal);
+      const from = new Date(to);
+      from.setDate(to.getDate() - (n - 1));
+      document.getElementById("startDateInput").value = from.toISOString().slice(0, 10);
+      document.getElementById("endDateInput").value = to.toISOString().slice(0, 10);
+      loadDates(buildDateRangeYmd(from.toISOString().slice(0, 10), to.toISOString().slice(0, 10)));
+    }
+
+    document.getElementById("btnFetch3Days").addEventListener("click", () => fetchRecentNDays(3));
+    document.getElementById("btnFetch7Days").addEventListener("click", () => fetchRecentNDays(7));
+
+    document.getElementById("btnBatchDetails").addEventListener("click", batchLoadPageDetails);
+    document.getElementById("btnExportCsv").addEventListener("click", exportCsv);
+    document.getElementById("btnDemoMode").addEventListener("click", loadDemoData);
+    document.getElementById("btnColabGuide").addEventListener("click", openColabGuide);
+    document.getElementById("jsonFileInput").addEventListener("change", e => {
+      if (e.target.files && e.target.files[0]) {
+        handleJsonImport(e.target.files[0]);
+        e.target.value = "";
+      }
+    });
+    document.getElementById("btnResetCity").addEventListener("click", () => {
+      state.selectedCity = "ALL";
+      state.currentPage = 1;
+      applyFiltersAndRender();
+    });
+
+    document.getElementById("searchInput").addEventListener("input", e => {
+      state.searchText = e.target.value;
+      state.currentPage = 1;
+      applyFiltersAndRender();
+    });
+
+    document.getElementById("chkEngineeringOnly").addEventListener("change", e => {
+      state.engineeringOnly = e.target.checked;
+      state.currentPage = 1;
+      applyFiltersAndRender();
+    });
+
+    document.getElementById("chkExcludeIrrigation").addEventListener("change", e => {
+      state.excludeIrrigation = e.target.checked;
+      state.currentPage = 1;
+      applyFiltersAndRender();
+    });
+
+    document.getElementById("btnPrevPage").addEventListener("click", () => {
+      if (state.currentPage > 1) {
+        state.currentPage--;
+        renderTable();
+      }
+    });
+
+    document.getElementById("btnNextPage").addEventListener("click", () => {
+      const totalPages = Math.max(1, Math.ceil(state.filteredAwards.length / state.pageSize));
+      if (state.currentPage < totalPages) {
+        state.currentPage++;
+        renderTable();
+      }
+    });
+
+    document.getElementById("btnCloseModal").addEventListener("click", () => {
+      document.getElementById("detailModal").classList.add("hidden");
+    });
+
+    document.getElementById("detailModal").addEventListener("click", e => {
+      if (e.target.id === "detailModal") {
+        document.getElementById("detailModal").classList.add("hidden");
+      }
+    });
+
+    window.addEventListener("DOMContentLoaded", () => {
+      lucide.createIcons();
+      renderCountyButtons({});
+      initAndLoad();
+    });
+  </script>
+</body>
+</html>

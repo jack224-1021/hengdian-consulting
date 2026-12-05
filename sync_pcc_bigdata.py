@@ -249,9 +249,93 @@ def main():
         json.dump(payload, f, ensure_ascii=False, separators=(",", ":"))
     print(f"[存檔完成] {out_file}（新增 {new_cnt} 筆標案｜總計 {len(sorted_records)} 筆｜含 {len(details_map)} 筆預算詳情）")
 
+    # 3. 抓取最新 3 個工作日的全量公告存進 data/pcc_daily.json（供手機與線上版決標開發＆招標雷達秒開）
+    daily_file = os.path.join(data_dir, "pcc_daily.json")
+    daily_records = []
+    daily_dates = []
+    daily_details = {}
+    print("[每日全量] 正在抓取最新 3 個工作日公告...")
+    for offset in range(0, 10):
+        if len(daily_dates) >= 3:
+            break
+        d_str = (datetime.date.today() - datetime.timedelta(days=offset)).strftime("%Y%m%d")
+        try:
+            d_data = fetch_json(f"{API_BASE}/listbydate?date={d_str}", timeout=20)
+            recs = d_data.get("records", [])
+            if recs:
+                daily_dates.append(d_str)
+                daily_records.extend(recs)
+                print(f"  取得 {d_str}：{len(recs)} 筆")
+        except Exception as e:
+            print(f"  跳過 {d_str}：{e}")
+        time.sleep(0.5)
+
+    # 順便幫最新一天的工程／勞務重點標案補抓預算與聯絡電話（最多 30 筆）
+    daily_detail_fetched = 0
+    for rec in daily_records:
+        if daily_detail_fetched >= 30:
+            break
+        brief = rec.get("brief") or {}
+        cat = str(brief.get("category", ""))
+        title = str(brief.get("title", ""))
+        if not ("工程" in cat or "勞務" in cat or any(k in title for k in ["工程", "出流管制", "水土保持", "設計監造", "排水"])):
+            continue
+        uid = str(rec.get("unit_id", ""))
+        job = str(rec.get("job_number", ""))
+        dkey = f"{uid}__{job}"
+        if not uid or not job or dkey in daily_details:
+            continue
+        if dkey in details_map:
+            daily_details[dkey] = details_map[dkey]
+            continue
+        try:
+            tdata = fetch_json(f"{API_BASE}/tender?unit_id={urllib.parse.quote(uid)}&job_number={urllib.parse.quote(job)}", timeout=12)
+            trecs = tdata.get("records", [])
+            target_rec = next((r for r in reversed(trecs) if r.get("detail")), None)
+            if target_rec and target_rec.get("detail"):
+                parsed = parse_detail_fields(target_rec["detail"])
+                # Also extract radar fields (deadline, method, awardRule, deposit, period, qual)
+                raw_d = target_rec["detail"]
+                for rk, rv in raw_d.items():
+                    rv_s = str(rv or "").strip()
+                    if not rv_s:
+                        continue
+                    if not parsed.get("deadline") and "截止投標" in rk:
+                        parsed["deadline"] = rv_s
+                    if not parsed.get("method") and "招標方式" in rk:
+                        parsed["method"] = rv_s
+                    if not parsed.get("awardRule") and "決標方式" in rk:
+                        parsed["awardRule"] = rv_s
+                    if not parsed.get("deposit") and "押標金" in rk:
+                        parsed["deposit"] = rv_s
+                    if not parsed.get("period") and "履約期限" in rk:
+                        parsed["period"] = rv_s
+                    if not parsed.get("qual") and "廠商資格摘要" in rk:
+                        parsed["qual"] = rv_s
+                if target_rec.get("url") and not parsed.get("pccUrl"):
+                    parsed["pccUrl"] = target_rec["url"]
+                daily_details[dkey] = parsed
+                daily_detail_fetched += 1
+        except Exception:
+            pass
+        time.sleep(0.6)
+
+    if daily_records:
+        daily_payload = {
+            "generated_at": datetime.datetime.now().isoformat(),
+            "latest_date": daily_dates[0] if daily_dates else "",
+            "dates": daily_dates,
+            "record_count": len(daily_records),
+            "records": daily_records,
+            "details": daily_details,
+        }
+        with open(daily_file, "w", encoding="utf-8") as f:
+            json.dump(daily_payload, f, ensure_ascii=False, separators=(",", ":"))
+        print(f"[每日存檔] {daily_file}（{len(daily_dates)} 日共 {len(daily_records)} 筆｜含 {len(daily_details)} 筆詳情）")
+
     if not args.no_push and os.path.isdir(os.path.join(args.repo, ".git")):
         try:
-            subprocess.run(["git", "-C", args.repo, "add", "data/pcc_2yr.json"], check=True)
+            subprocess.run(["git", "-C", args.repo, "add", "data/pcc_2yr.json", "data/pcc_daily.json"], check=True)
             msg = f"Sync PCC 2yr bigdata ({datetime.date.today().isoformat()})"
             res = subprocess.run(["git", "-C", args.repo, "commit", "-m", msg], capture_output=True, text=True)
             if res.returncode == 0:

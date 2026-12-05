@@ -635,6 +635,25 @@
     </div>
   </div>
 
+  <!-- Phase 1: Big Data Tender Intelligence Report Modal -->
+  <div id="radarReportModal" class="fixed inset-0 z-50 hidden bg-slate-900/70 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4">
+    <div class="bg-white rounded-2xl shadow-2xl max-w-4xl w-full max-h-[92vh] flex flex-col overflow-hidden border border-slate-200">
+      <div class="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between bg-slate-900 text-white">
+        <div class="min-w-0 pr-3">
+          <div class="flex items-center gap-2">
+            <span class="px-2 py-0.5 text-[10px] font-bold rounded bg-sky-500 text-slate-950">📊 投標大數據分析報告</span>
+            <span id="reportModalSubtitle" class="text-xs text-slate-300 truncate"></span>
+          </div>
+          <h3 id="reportModalTitle" class="font-bold text-sm sm:text-base truncate mt-1">載入中...</h3>
+        </div>
+        <button id="btnCloseReportModal" type="button" class="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 shrink-0">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <div id="reportModalBody" class="p-4 sm:p-5 overflow-y-auto space-y-5 text-sm text-slate-700 bg-slate-50/50"></div>
+    </div>
+  </div>
+
   <!-- Toast -->
   <div id="toast" class="fixed bottom-5 right-5 z-50 hidden px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs sm:text-sm font-medium shadow-lg flex items-center gap-2"></div>
 
@@ -1213,7 +1232,7 @@
               ${escapeHtml(item.unitName)}
             </td>
             <td class="py-3 px-3">
-              <div class="font-semibold text-slate-900 text-sm leading-snug">${escapeHtml(item.title)}</div>
+              <button type="button" data-raction="open-report" data-key="${escapeHtml(item.key)}" class="text-left font-semibold text-slate-900 hover:text-sky-700 hover:underline text-sm leading-snug transition">${escapeHtml(item.title)}</button>
               <div class="flex flex-wrap items-center gap-1.5 mt-1">
                 <span class="px-1.5 py-0.5 text-[10px] rounded bg-slate-100 text-slate-600">${escapeHtml(item.category)}</span>
                 <span class="text-[11px] text-slate-400 font-mono">#${escapeHtml(item.jobNumber)}</span>
@@ -3504,8 +3523,8 @@ files.download(out_file)`;
             <td class="py-3 px-3 text-xs">${deadlineHtml}</td>
             <td class="py-3 px-3 text-right whitespace-nowrap">
               <div class="flex items-center justify-end gap-1.5">
-                <button type="button" data-raction="analyze-budget" data-key="${escapeHtml(item.key)}" title="前往大數據分析查近2年同類標案預算" class="px-2 py-1.5 text-xs font-medium rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 transition">
-                  查2年預算
+                <button type="button" data-raction="open-report" data-key="${escapeHtml(item.key)}" title="開啟投標資格、歷年得標廠商分析與服務建議書銜接報告" class="px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-sky-600 hover:bg-sky-700 text-white shadow-sm transition">
+                  📊 大數據報告
                 </button>
                 <button type="button" data-raction="open-modal" data-key="${escapeHtml(item.key)}" class="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 transition">
                   詳情
@@ -3531,6 +3550,7 @@ files.download(out_file)`;
           if (!item) return;
           if (action === "fetch-detail") fetchRadarTenderDetail(item, btn);
           else if (action === "open-modal") openRadarDetailModal(item);
+          else if (action === "open-report") openTenderBigDataReport(item);
           else if (action === "analyze-budget") jumpToAnalyticsForTender(item);
         });
       });
@@ -3751,6 +3771,543 @@ files.download(out_file)`;
       document.getElementById("radarBtnNextPage").addEventListener("click", () => {
         const totalPages = Math.max(1, Math.ceil(radarState.filteredTenders.length / radarState.pageSize));
         if (radarState.currentPage < totalPages) { radarState.currentPage++; renderRadarTable(); }
+      });
+    });
+
+    // =========================================================================
+    // Phase 1: Design Supervision / Service Tender Big Data Intelligence Report
+    // =========================================================================
+    let reportChartInstance = null;
+    let currentReportContext = null;
+
+    function parseEligibilityTags(qualText, title, category) {
+      const text = `${qualText || ""} ${title || ""} ${category || ""}`;
+      const tags = [];
+      if (/(技師事務所|工程技術顧問|技師執業執照|水利技師|土木技師|水土保持技師|結構技師|大地技師)/.test(text)) {
+        tags.push({ label: "需技師事務所／工程技術顧問", cls: "bg-rose-100 text-rose-800 border-rose-200" });
+      }
+      if (/(建築師事務所|開業建築師)/.test(text)) {
+        tags.push({ label: "需建築師資格", cls: "bg-rose-100 text-rose-800 border-rose-200" });
+      }
+      if (/(營造業|土木包工業)/.test(text)) {
+        tags.push({ label: "涉及營造業資格", cls: "bg-amber-100 text-amber-900 border-amber-200" });
+      }
+      if (/(實績|履約能力|完成.*相關)/.test(text)) {
+        tags.push({ label: "需相關履約實績證明", cls: "bg-amber-100 text-amber-900 border-amber-200" });
+      }
+      if (/(共同投標)/.test(text)) {
+        tags.push({ label: "提及共同投標條款", cls: "bg-sky-100 text-sky-800 border-sky-200" });
+      }
+      if (/(依法登記|公司登記|商業登記|管理顧問|顧問公司)/.test(text) && !tags.some(t => t.label.includes("技師") || t.label.includes("建築師"))) {
+        tags.push({ label: "公司／管理顧問可直投", cls: "bg-emerald-100 text-emerald-800 border-emerald-200" });
+      }
+      if (tags.length === 0) {
+        tags.push({ label: "請詳閱下方資格摘要與招標須知", cls: "bg-slate-100 text-slate-700 border-slate-200" });
+      }
+      return tags;
+    }
+
+    function gatherHistoricalAgencyAwards(item) {
+      const targetUnitNorm = normZh(item.unitName);
+      const targetGroup = classifyProcurementGroup(item);
+      const poolMap = new Map();
+
+      const addRec = (rec) => {
+        if (!rec) return;
+        const parsed = rec.brief ? parseRecordToAward(rec) : (rec.key && rec.title ? rec : null);
+        if (!parsed) return;
+        const uk = `${parsed.date}_${parsed.key}`;
+        if (!poolMap.has(uk)) {
+          parsed.procGroup = parsed.procGroup || classifyProcurementGroup(parsed);
+          poolMap.set(uk, parsed);
+        }
+      };
+
+      (analyticsState.rawAwards || []).forEach(addRec);
+      (state.rawRecords || []).forEach(addRec);
+      (loadAnalyticsStore() || []).forEach(addRec);
+
+      const allPool = Array.from(poolMap.values());
+      // Exact agency matches (same unitId or normalized unitName)
+      const sameAgencyAll = allPool.filter(r =>
+        (item.unitId && r.unitId === item.unitId) ||
+        (targetUnitNorm && normZh(r.unitName) === targetUnitNorm)
+      );
+      const sameAgencySameCat = sameAgencyAll.filter(r => r.procGroup === targetGroup);
+
+      // Similar keyword matches across all agencies as benchmark if agency sample is small
+      const kw = extractKeywordFromTitle(item.title);
+      const similarAll = allPool.filter(r =>
+        r.procGroup === targetGroup &&
+        (String(r.title || "").includes(kw) || (item.city && r.city === item.city))
+      );
+
+      // Decide primary analysis set: prefer sameAgencySameCat (>=2), else sameAgencyAll (>=2), else similarAll
+      let primarySet = sameAgencySameCat;
+      let scopeLabel = `同機關「${item.unitName}」歷年${targetGroup}標`;
+      if (sameAgencySameCat.length < 2 && sameAgencyAll.length >= 2) {
+        primarySet = sameAgencyAll;
+        scopeLabel = `同機關「${item.unitName}」歷年各類標案`;
+      } else if (sameAgencyAll.length < 2) {
+        primarySet = similarAll;
+        scopeLabel = `同機關歷史樣本較少，改以全台「${kw}／${item.city}」同類${targetGroup}標對標`;
+      }
+
+      // Compute statistics & competitor ranking
+      const amounts = [];
+      const ratios = [];
+      const bidderCounts = [];
+      const compMap = {};
+
+      primarySet.forEach(r => {
+        const d = state.detailsCache[r.key] || radarState.detailsCache[r.key] || {};
+        const amt = parseMoneyToNumber(d.amount);
+        const bud = parseMoneyToNumber(d.budget);
+        if (amt > 0) amounts.push(amt);
+        if (amt > 0 && bud > 0) {
+          const ratio = (amt / bud) * 100;
+          if (ratio > 10 && ratio <= 120) ratios.push(ratio);
+        }
+        const bc = d.bidderCount || (r.companies ? r.companies.length : 0);
+        if (bc > 0) bidderCounts.push(bc);
+
+        const dWinners = Array.isArray(d.winnerNames) ? d.winnerNames : [];
+        (r.companies || []).forEach(c => {
+          if (!compMap[c.name]) {
+            compMap[c.name] = { name: c.name, taxId: c.taxId || "", wins: 0, bids: 0, totalAmt: 0, amtWins: 0, recentTitles: [] };
+          }
+          const entry = compMap[c.name];
+          if (!entry.taxId && c.taxId) entry.taxId = c.taxId;
+          entry.bids++;
+          const won = c.isWinner || dWinners.some(w => w.includes(c.name) || c.name.includes(w)) || (!c.hasKeyInfo && dWinners.length === 0 && r.companies.length === 1);
+          if (won) {
+            entry.wins++;
+            if (amt > 0) {
+              entry.totalAmt += amt;
+              entry.amtWins++;
+            }
+            if (entry.recentTitles.length < 3) entry.recentTitles.push(`${formatYmdToDash(r.date)} ${r.title}`);
+          }
+        });
+      });
+
+      amounts.sort((a, b) => a - b);
+      const medianAmt = amounts.length > 0
+        ? (amounts.length % 2 === 1 ? amounts[(amounts.length - 1) / 2] : (amounts[amounts.length / 2 - 1] + amounts[amounts.length / 2]) / 2)
+        : 0;
+      const avgAmt = amounts.length > 0 ? amounts.reduce((s, x) => s + x, 0) / amounts.length : 0;
+      const avgRatio = ratios.length > 0 ? ratios.reduce((s, x) => s + x, 0) / ratios.length : 0;
+      const minRatio = ratios.length > 0 ? Math.min(...ratios) : 0;
+      const maxRatio = ratios.length > 0 ? Math.max(...ratios) : 0;
+      const avgBidders = bidderCounts.length > 0 ? bidderCounts.reduce((s, x) => s + x, 0) / bidderCounts.length : 0;
+
+      const competitors = Object.values(compMap)
+        .map(c => ({
+          ...c,
+          winRate: c.bids > 0 ? Math.round((c.wins / c.bids) * 100) : 0,
+          avgWinAmt: c.amtWins > 0 ? Math.round(c.totalAmt / c.amtWins) : 0
+        }))
+        .sort((a, b) => (b.wins - a.wins) || (b.totalAmt - a.totalAmt) || (b.bids - a.bids));
+
+      return {
+        scopeLabel,
+        kw,
+        targetGroup,
+        sameAgencyCount: sameAgencyAll.length,
+        sampleCount: primarySet.length,
+        amountCount: amounts.length,
+        medianAmt,
+        avgAmt,
+        avgRatio,
+        minRatio,
+        maxRatio,
+        avgBidders,
+        competitors,
+        records: primarySet.slice(0, 30)
+      };
+    }
+
+    async function fetchLiveAgencyHistoryForReport(item) {
+      if (!item || !item.unitId) {
+        showToast("此標案缺少機關代碼，改用 Google 搜尋補查");
+        return;
+      }
+      const btn = document.getElementById("btnReportFetchAgency");
+      if (btn) { btn.disabled = true; btn.textContent = "向採購網補查中..."; }
+      try {
+        const data = await fetchJsonWithTimeout(`${API_BASE}/listbyunit?unit_id=${encodeURIComponent(item.unitId)}`, 15000);
+        const recs = Array.isArray(data.records) ? data.records : [];
+        const cutoff = getTwoYearCutoffYmd();
+        const added = [];
+        for (const rec of recs) {
+          if (String(rec.date || "") < cutoff) continue;
+          const p = parseRecordToAward(rec);
+          if (!p) continue;
+          p.procGroup = classifyProcurementGroup(p);
+          added.push(p);
+        }
+        if (added.length > 0) {
+          const merged = saveAnalyticsStore(added);
+          analyticsState.rawAwards = merged;
+          // Fetch details for up to 8 newest agency awards that lack amounts
+          let fetched = 0;
+          for (const a of added.slice(0, 8)) {
+            if (!state.detailsCache[a.key]) {
+              await fetchTenderDetail(a, null);
+              fetched++;
+              await sleep(650);
+            }
+          }
+          showToast(`已補查「${item.unitName}」近 2 年 ${added.length} 筆決標案（補讀 ${fetched} 筆金額）`);
+          await openTenderBigDataReport(item);
+        } else {
+          showToast(`採購網近 2 年查無「${item.unitName}」更多決標案，建議用下方 Google 搜尋補查`);
+          if (btn) { btn.disabled = false; btn.textContent = "即時補查此單位歷年紀錄"; }
+        }
+      } catch (err) {
+        showToast(`補查失敗（${err.message}），建議點擊下方 Google 搜尋按鈕`);
+        if (btn) { btn.disabled = false; btn.textContent = "即時補查此單位歷年紀錄"; }
+      }
+    }
+
+    function exportProposalBridgeJson() {
+      if (!currentReportContext) return;
+      const { item, detail, hist, recommendedLow, recommendedHigh, recommendedMid } = currentReportContext;
+      const extraNotes = (document.getElementById("reportUserNotes") || {}).value || "";
+      const safeJob = String(item.jobNumber || "CASE").replace(/[^a-zA-Z0-9_-]/g, "_");
+      const caseId = `CASE_${item.date || new Date().toISOString().slice(0, 10).replace(/-/g, "")}_${safeJob}`;
+
+      const bridgePayload = {
+        schema_version: "1.0",
+        exported_at: new Date().toISOString(),
+        suggested_case_id: caseId,
+        tender_basic: {
+          unit_id: item.unitId,
+          unit_name: item.unitName,
+          job_number: item.jobNumber,
+          title: item.title,
+          city: item.city,
+          category: item.category,
+          procurement_group: hist.targetGroup,
+          announce_date: formatYmdToDash(item.date),
+          budget_raw: detail.budget || "",
+          budget_number: parseMoneyToNumber(detail.budget),
+          deadline: detail.deadline || "",
+          tender_method: detail.method || item.type,
+          award_rule: detail.awardRule || "",
+          deposit: detail.deposit || "",
+          contract_period: detail.period || "",
+          qualification_summary: detail.qual || "",
+          unit_contact: detail.unitContact || "",
+          unit_phone: detail.unitPhone || "",
+          pcc_url: detail.pccUrl || `https://openfunltd.github.io/pcc-viewer/tender.html?unit_id=${encodeURIComponent(item.unitId)}&job_number=${encodeURIComponent(item.jobNumber)}`
+        },
+        big_data_analysis: {
+          analysis_scope: hist.scopeLabel,
+          sample_count: hist.sampleCount,
+          amount_parsed_count: hist.amountCount,
+          median_award_amount: hist.medianAmt,
+          average_award_amount: Math.round(hist.avgAmt),
+          average_award_budget_ratio_pct: hist.avgRatio ? Number(hist.avgRatio.toFixed(1)) : null,
+          ratio_range_pct: hist.minRatio ? [Number(hist.minRatio.toFixed(1)), Number(hist.maxRatio.toFixed(1))] : null,
+          average_bidders: hist.avgBidders ? Number(hist.avgBidders.toFixed(1)) : null,
+          recommended_quote_range: {
+            low: recommendedLow,
+            mid: recommendedMid,
+            high: recommendedHigh
+          },
+          historical_competitors: hist.competitors.slice(0, 15).map(c => ({
+            name: c.name,
+            tax_id: c.taxId,
+            wins: c.wins,
+            bids: c.bids,
+            win_rate_pct: c.winRate,
+            total_award_amount: c.totalAmt,
+            average_award_amount: c.avgWinAmt,
+            recent_projects: c.recentTitles
+          }))
+        },
+        supplementary_notes_from_google: extraNotes.trim()
+      };
+
+      const blob = new Blob([JSON.stringify(bridgePayload, null, 2)], { type: "application/json;charset=utf-8;" });
+      const u = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = u;
+      a.download = `bridge_${safeJob}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(u);
+      showToast(`已匯出服務建議書銜接檔 bridge_${safeJob}.json！`);
+    }
+
+    function copyReportMarkdown() {
+      if (!currentReportContext) return;
+      const { item, detail, hist, recommendedLow, recommendedHigh } = currentReportContext;
+      const lines = [
+        `# 投標大數據分析報告｜${item.title}`,
+        `- **招標機關**：${item.unitName}（${item.city}）`,
+        `- **標案案號**：${item.jobNumber}｜**採購類別**：${item.category}`,
+        `- **預算金額**：${detail.budget || "未公開"}｜**截止投標**：${detail.deadline || "詳公告"}`,
+        `- **招標／決標方式**：${detail.method || item.type} ／ ${detail.awardRule || "詳公告"}`,
+        `- **履約期限**：${detail.period || "詳契約"}｜**押標金**：${detail.deposit || "詳公告"}`,
+        ``,
+        `## 一、投標廠商資格摘要`,
+        detail.qual || "請詳閱政府電子採購網原公告與投標須知。",
+        ``,
+        `## 二、歷年大數據與建議報價（${hist.scopeLabel}）`,
+        `- 樣本數：${hist.sampleCount} 件（已解析金額 ${hist.amountCount} 件）`,
+        `- 歷年中位數決標金額：${formatMoneyShort(hist.medianAmt)}（平均 ${formatMoneyShort(hist.avgAmt)}）`,
+        `- 平均決標／預算折數：${hist.avgRatio ? hist.avgRatio.toFixed(1) + "%" : "資料不足"}`,
+        `- 建議投標報價區間：${recommendedLow ? `${formatMoneyShort(recommendedLow)} ～ ${formatMoneyShort(recommendedHigh)}` : "待補預算或歷史折數"}`,
+        ``,
+        `## 三、歷年常勝得標廠商分析`,
+        ...hist.competitors.slice(0, 8).map((c, idx) =>
+          `${idx + 1}. **${c.name}**（統編：${c.taxId || "未列"}）：得標 ${c.wins} 次／投標 ${c.bids} 次（得標率 ${c.winRate}%），平均得標金額 ${formatMoneyShort(c.avgWinAmt)}`
+        )
+      ];
+      copyTextFallback(lines.join("\n")).then(() => showToast("已複製完整 Markdown 投標分析報告！"));
+    }
+
+    async function openTenderBigDataReport(item) {
+      const modal = document.getElementById("radarReportModal");
+      const titleEl = document.getElementById("reportModalTitle");
+      const subEl = document.getElementById("reportModalSubtitle");
+      const bodyEl = document.getElementById("reportModalBody");
+
+      titleEl.textContent = item.title;
+      subEl.textContent = `${item.unitName}｜#${item.jobNumber}`;
+      modal.classList.remove("hidden");
+
+      let detail = radarState.detailsCache[item.key] || state.detailsCache[item.key];
+      if (!detail) {
+        bodyEl.innerHTML = `<div class="py-12 text-center text-slate-500">正在向採購網讀取投標資格與預算，並交叉比對近 2 年大數據資料庫...</div>`;
+        detail = await fetchRadarTenderDetail(item, null) || {};
+      }
+
+      const hist = gatherHistoricalAgencyAwards(item);
+      const eligTags = parseEligibilityTags(detail.qual, item.title, item.category);
+      const budgetNum = parseMoneyToNumber(detail.budget);
+      const st = parseRocDeadlineStatus(detail.deadline);
+
+      // Estimate recommended bid range using current budget * historical ratio (or fallback 88%~94%)
+      let recommendedLow = 0, recommendedMid = 0, recommendedHigh = 0, quoteNote = "";
+      if (budgetNum > 0) {
+        const midPct = hist.avgRatio > 0 ? hist.avgRatio : 91.0;
+        const lowPct = hist.minRatio > 0 ? Math.max(75, Math.min(midPct - 3, hist.minRatio)) : 88.0;
+        const highPct = hist.maxRatio > 0 ? Math.min(99, Math.max(midPct + 2, hist.maxRatio)) : 95.0;
+        recommendedLow = Math.round(budgetNum * (lowPct / 100));
+        recommendedMid = Math.round(budgetNum * (midPct / 100));
+        recommendedHigh = Math.round(budgetNum * (highPct / 100));
+        quoteNote = hist.avgRatio > 0
+          ? `依歷史平均折數 ${hist.avgRatio.toFixed(1)}% 試算`
+          : `歷史折數樣本不足，暫以工程勞務慣例 88%～95% 估算`;
+      }
+
+      currentReportContext = { item, detail, hist, recommendedLow, recommendedMid, recommendedHigh };
+
+      const pccViewerUrl = `https://openfunltd.github.io/pcc-viewer/tender.html?unit_id=${encodeURIComponent(item.unitId)}&job_number=${encodeURIComponent(item.jobNumber)}`;
+      const gHistoryUrl = `https://www.google.com/search?q=${encodeURIComponent(`"${item.unitName}" "${hist.kw}" 決標金額 OR 得標廠商`)}`;
+      const gProposalUrl = `https://www.google.com/search?q=${encodeURIComponent(`"${item.unitName}" "${hist.kw}" 服務建議書 OR 評選須知`)}`;
+      const topCompName = hist.competitors[0] ? hist.competitors[0].name : "";
+      const gTopCompUrl = topCompName
+        ? `https://www.google.com/search?q=${encodeURIComponent(`"${topCompName}" "${item.unitName}" OR "${hist.kw}"`)}`
+        : "";
+
+      const compRowsHtml = hist.competitors.length > 0
+        ? hist.competitors.slice(0, 10).map((c, idx) => `
+            <tr class="hover:bg-slate-50">
+              <td class="py-2 px-2.5 font-mono text-slate-500">#${idx + 1}</td>
+              <td class="py-2 px-2.5">
+                <div class="font-semibold text-slate-900">${escapeHtml(c.name)}</div>
+                ${c.taxId ? `<div class="text-[10px] text-slate-400 font-mono">${escapeHtml(c.taxId)}</div>` : ""}
+              </td>
+              <td class="py-2 px-2.5 text-right font-bold text-amber-700">${c.wins} 次</td>
+              <td class="py-2 px-2.5 text-right text-slate-600">${c.bids} 次</td>
+              <td class="py-2 px-2.5 text-right font-semibold text-sky-700">${c.winRate}%</td>
+              <td class="py-2 px-2.5 text-right font-bold text-emerald-700">${formatMoneyShort(c.avgWinAmt)}</td>
+              <td class="py-2 px-2.5 text-right text-slate-600">${formatMoneyShort(c.totalAmt)}</td>
+            </tr>
+          `).join("")
+        : `<tr><td colspan="7" class="py-6 text-center text-slate-400 text-xs">雲端資料庫目前尚未收錄此機關歷年得標廠商，請點右上方「即時補查此單位歷年紀錄」或使用下方 Google 搜尋補查。</td></tr>`;
+
+      bodyEl.innerHTML = `
+        <!-- 1. 投標資格與基本資料 -->
+        <div class="bg-white rounded-xl border border-slate-200 p-4 space-y-3 shadow-sm">
+          <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
+            <h4 class="font-bold text-slate-900 text-sm flex items-center gap-1.5">
+              <span class="w-5 h-5 rounded-full bg-slate-900 text-white text-xs flex items-center justify-center">1</span>
+              投標資格與採購網基本資料詳解
+            </h4>
+            <div class="flex flex-wrap gap-1.5">
+              ${eligTags.map(t => `<span class="px-2 py-0.5 text-[11px] font-semibold rounded-full border ${t.cls}">${escapeHtml(t.label)}</span>`).join("")}
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+            <div class="bg-slate-50 p-2.5 rounded-lg border border-slate-100">
+              <div class="text-slate-400">本案預算金額</div>
+              <div class="font-bold text-emerald-700 text-sm mt-0.5">${escapeHtml(detail.budget || "未公開／詳公告")}</div>
+            </div>
+            <div class="bg-slate-50 p-2.5 rounded-lg border border-slate-100">
+              <div class="text-slate-400">截止投標</div>
+              <div class="font-bold ${st.expired ? "text-rose-600" : "text-slate-900"} text-sm mt-0.5">${escapeHtml(detail.deadline || "詳公告")}</div>
+              ${st.label ? `<div class="text-[10px] font-semibold ${st.expired ? "text-rose-600" : "text-sky-700"}">${escapeHtml(st.label)}</div>` : ""}
+            </div>
+            <div class="bg-slate-50 p-2.5 rounded-lg border border-slate-100">
+              <div class="text-slate-400">決標方式 ／ 押標金</div>
+              <div class="font-semibold text-slate-800 mt-0.5">${escapeHtml(detail.awardRule || "詳公告")}</div>
+              <div class="text-[10px] text-slate-500">押標金：${escapeHtml(detail.deposit || "詳公告")}</div>
+            </div>
+            <div class="bg-slate-50 p-2.5 rounded-lg border border-slate-100">
+              <div class="text-slate-400">履約期限 ／ 機關聯絡</div>
+              <div class="font-semibold text-slate-800 mt-0.5 truncate" title="${escapeHtml(detail.period || "")}">${escapeHtml(detail.period || "詳契約")}</div>
+              <div class="text-[10px] text-slate-500">${escapeHtml(detail.unitPhone || "詳公告")} ${detail.unitContact ? `(${escapeHtml(detail.unitContact)})` : ""}</div>
+            </div>
+          </div>
+
+          <div>
+            <div class="text-xs font-bold text-slate-600 mb-1">廠商資格摘要（採購網原文）：</div>
+            <div class="bg-amber-50/60 border border-amber-200/80 rounded-lg p-3 text-xs text-slate-800 leading-relaxed whitespace-pre-wrap">${escapeHtml(detail.qual || "採購網 API 未載明詳細資格摘要，請點擊下方原公告連結確認投標須知。")}</div>
+          </div>
+        </div>
+
+        <!-- 2. 歷年大數據與競爭廠商分析 -->
+        <div class="bg-white rounded-xl border border-slate-200 p-4 space-y-3.5 shadow-sm">
+          <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
+            <div>
+              <h4 class="font-bold text-slate-900 text-sm flex items-center gap-1.5">
+                <span class="w-5 h-5 rounded-full bg-slate-900 text-white text-xs flex items-center justify-center">2</span>
+                歷年得標金額與常勝廠商大數據分析
+              </h4>
+              <p class="text-[11px] text-slate-500 mt-0.5">分析範圍：<strong>${escapeHtml(hist.scopeLabel)}</strong>（共 ${hist.sampleCount} 件｜已解析金額 ${hist.amountCount} 件）</p>
+            </div>
+            <button id="btnReportFetchAgency" type="button" class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-900 hover:bg-slate-800 text-white transition">
+              即時補查此單位歷年紀錄
+            </button>
+          </div>
+
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+            <div class="bg-emerald-50/70 p-3 rounded-lg border border-emerald-200">
+              <div class="text-emerald-800 font-medium">建議投標報價區間</div>
+              <div class="font-bold text-emerald-900 text-sm mt-0.5">${recommendedLow ? `${formatMoneyShort(recommendedLow)} ～ ${formatMoneyShort(recommendedHigh)}` : "待補預算金額"}</div>
+              <div class="text-[10px] text-emerald-700 mt-0.5">${escapeHtml(quoteNote || "需有本案預算才可試算")}</div>
+            </div>
+            <div class="bg-slate-50 p-3 rounded-lg border border-slate-200">
+              <div class="text-slate-500">歷年中位數 ／ 平均金額</div>
+              <div class="font-bold text-slate-900 text-sm mt-0.5">${formatMoneyShort(hist.medianAmt)}</div>
+              <div class="text-[10px] text-slate-500 mt-0.5">平均：${formatMoneyShort(hist.avgAmt)}</div>
+            </div>
+            <div class="bg-slate-50 p-3 rounded-lg border border-slate-200">
+              <div class="text-slate-500">平均決標／預算折數</div>
+              <div class="font-bold text-amber-700 text-sm mt-0.5">${hist.avgRatio > 0 ? `${hist.avgRatio.toFixed(1)}%` : "--"}</div>
+              <div class="text-[10px] text-slate-500 mt-0.5">${hist.minRatio > 0 ? `區間 ${hist.minRatio.toFixed(1)}% ~ ${hist.maxRatio.toFixed(1)}%` : "尚無折數資料"}</div>
+            </div>
+            <div class="bg-slate-50 p-3 rounded-lg border border-slate-200">
+              <div class="text-slate-500">平均投標家數</div>
+              <div class="font-bold text-sky-700 text-sm mt-0.5">${hist.avgBidders > 0 ? `${hist.avgBidders.toFixed(1)} 家` : "--"}</div>
+              <div class="text-[10px] text-slate-500 mt-0.5">競爭廠商共 ${hist.competitors.length} 家</div>
+            </div>
+          </div>
+
+          ${hist.competitors.length > 0 ? `<div class="h-44 relative bg-slate-50/70 rounded-lg p-2 border border-slate-100"><canvas id="reportCompetitorChart"></canvas></div>` : ""}
+
+          <div class="overflow-x-auto border border-slate-200 rounded-lg">
+            <table class="w-full text-left border-collapse text-xs min-w-[600px]">
+              <thead class="bg-slate-100 text-slate-600 border-b border-slate-200">
+                <tr>
+                  <th class="py-2 px-2.5 w-12">排名</th>
+                  <th class="py-2 px-2.5">歷年得標／投標廠商</th>
+                  <th class="py-2 px-2.5 text-right w-20">得標次數</th>
+                  <th class="py-2 px-2.5 text-right w-20">投標次數</th>
+                  <th class="py-2 px-2.5 text-right w-16">得標率</th>
+                  <th class="py-2 px-2.5 text-right w-28">平均得標金額</th>
+                  <th class="py-2 px-2.5 text-right w-28">累計得標金額</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-100">${compRowsHtml}</tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- 3. 資料不足 Google 補查 + 串接服務建議書系統 -->
+        <div class="bg-white rounded-xl border border-slate-200 p-4 space-y-3 shadow-sm">
+          <h4 class="font-bold text-slate-900 text-sm flex items-center gap-1.5 border-b border-slate-100 pb-2">
+            <span class="w-5 h-5 rounded-full bg-slate-900 text-white text-xs flex items-center justify-center">3</span>
+            Google 補查歷年資料 ＆ 串接「服務建議書系統」
+          </h4>
+
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            <span class="text-slate-500 font-medium">資料不足補查：</span>
+            <a href="${escapeHtml(gHistoryUrl)}" target="_blank" rel="noopener" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 font-medium transition">
+              🔍 Google 查此單位歷年決標金額
+            </a>
+            <a href="${escapeHtml(gProposalUrl)}" target="_blank" rel="noopener" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 font-medium transition">
+              📑 Google 查評選須知與建議書資料
+            </a>
+            ${gTopCompUrl ? `<a href="${escapeHtml(gTopCompUrl)}" target="_blank" rel="noopener" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 font-medium transition">🏆 查頭號對手「${escapeHtml(topCompName.slice(0, 10))}」</a>` : ""}
+          </div>
+
+          <div>
+            <label for="reportUserNotes" class="block text-xs font-semibold text-slate-600 mb-1">補充備註（可貼上從 Google 查到的歷年資料或評選重點，匯出時會一起帶入服務建議書系統）：</label>
+            <textarea id="reportUserNotes" rows="2" placeholder="例如：去年由 A 廠商以 92% 折數得標，評審特別重視工期控管與在地駐點經驗..." class="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900"></textarea>
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+            <a href="${escapeHtml(detail.pccUrl || pccViewerUrl)}" target="_blank" rel="noopener" class="px-3 py-2 text-xs font-medium rounded-lg border border-slate-300 hover:bg-slate-50 text-slate-700">
+              開啟政府電子採購網原公告
+            </a>
+            <div class="flex flex-wrap items-center gap-2">
+              <button id="btnCopyReportMd" type="button" class="px-3 py-2 text-xs font-medium rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 transition">
+                📄 複製分析報告
+              </button>
+              <button id="btnExportProposalBridge" type="button" class="px-4 py-2 text-xs sm:text-sm font-bold rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-sm transition">
+                📦 匯出給「服務建議書系統」(JSON)
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+
+      document.getElementById("btnReportFetchAgency").addEventListener("click", () => fetchLiveAgencyHistoryForReport(item));
+      document.getElementById("btnCopyReportMd").addEventListener("click", copyReportMarkdown);
+      document.getElementById("btnExportProposalBridge").addEventListener("click", exportProposalBridgeJson);
+
+      // Render competitor chart if Chart.js is available and competitors exist
+      if (typeof Chart !== "undefined" && hist.competitors.length > 0) {
+        const top6 = hist.competitors.slice(0, 6);
+        const ctx = document.getElementById("reportCompetitorChart").getContext("2d");
+        if (reportChartInstance) reportChartInstance.destroy();
+        reportChartInstance = new Chart(ctx, {
+          type: "bar",
+          data: {
+            labels: top6.map(c => c.name.length > 10 ? c.name.slice(0, 10) + "…" : c.name),
+            datasets: [
+              { label: "得標次數", data: top6.map(c => c.wins), backgroundColor: "#f59e0b", borderRadius: 4, yAxisID: "y" },
+              { label: "平均得標(萬元)", data: top6.map(c => c.avgWinAmt > 0 ? Math.round(c.avgWinAmt / 10000) : 0), backgroundColor: "#0284c7", borderRadius: 4, yAxisID: "y1" }
+            ]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            scales: {
+              y: { beginAtZero: true, position: "left", ticks: { precision: 0 } },
+              y1: { beginAtZero: true, position: "right", grid: { drawOnChartArea: false } }
+            }
+          }
+        });
+      }
+    }
+
+    window.addEventListener("DOMContentLoaded", () => {
+      document.getElementById("btnCloseReportModal").addEventListener("click", () => {
+        document.getElementById("radarReportModal").classList.add("hidden");
+      });
+      document.getElementById("radarReportModal").addEventListener("click", e => {
+        if (e.target.id === "radarReportModal") {
+          document.getElementById("radarReportModal").classList.add("hidden");
+        }
       });
     });
   </script>

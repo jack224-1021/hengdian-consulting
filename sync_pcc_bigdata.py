@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""
+r"""
 恒典採購網近 2 年大數據自動同步腳本
 功能：
 1. 增量抓取近 2 年工程／勞務／財物決標標案與預算、決標金額、投標廠商。
@@ -44,6 +44,8 @@ def fetch_json(url: str, timeout: int = 20) -> dict:
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 return json.loads(resp.read().decode("utf-8"))
         except Exception as e:
+            if "429" in str(e):
+                raise e
             if attempt == 0:
                 time.sleep(2.0)
             else:
@@ -148,6 +150,7 @@ def main():
     parser.add_argument("--pages", type=int, default=8, help="每個關鍵字最多抓取頁數")
     parser.add_argument("--max-details", type=int, default=150, help="本次最多補抓幾筆標案的預算與決標金額")
     parser.add_argument("--no-push", action="store_true", help="只存檔到 Google Drive 資料夾，不執行 git push")
+    parser.add_argument("--daily-only", action="store_true", help="只抓最新 3 日全量公告 pcc_daily.json（最省請求、不易觸發 429）")
     args = parser.parse_args()
 
     data_dir = os.path.join(args.repo, "data")
@@ -174,6 +177,9 @@ def main():
 
     # 1. 依關鍵字抓取近 2 年決標案
     new_cnt = 0
+    if args.daily_only:
+        args.keywords = []
+        args.max_details = 0
     for kw in args.keywords:
         print(f"[搜尋關鍵字] {kw} ...")
         for page in range(1, args.pages + 1):

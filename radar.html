@@ -659,6 +659,7 @@
 
   <script>
     const API_BASE = "https://pcc-api.openfun.app/api";
+    const LOCAL_BRIDGE_BASE = "http://127.0.0.1:8765";
 
     const REGION_GROUPS = [
       {
@@ -3970,14 +3971,14 @@ files.download(out_file)`;
       }
     }
 
-    function exportProposalBridgeJson() {
-      if (!currentReportContext) return;
+    function buildProposalBridgePayload() {
+      if (!currentReportContext) return null;
       const { item, detail, hist, recommendedLow, recommendedHigh, recommendedMid } = currentReportContext;
       const extraNotes = (document.getElementById("reportUserNotes") || {}).value || "";
       const safeJob = String(item.jobNumber || "CASE").replace(/[^a-zA-Z0-9_-]/g, "_");
       const caseId = `CASE_${item.date || new Date().toISOString().slice(0, 10).replace(/-/g, "")}_${safeJob}`;
 
-      const bridgePayload = {
+      return {
         schema_version: "1.0",
         exported_at: new Date().toISOString(),
         suggested_case_id: caseId,
@@ -4029,7 +4030,12 @@ files.download(out_file)`;
         },
         supplementary_notes_from_google: extraNotes.trim()
       };
+    }
 
+    function exportProposalBridgeJson() {
+      const bridgePayload = buildProposalBridgePayload();
+      if (!bridgePayload) return;
+      const safeJob = String(bridgePayload.tender_basic.job_number || "CASE").replace(/[^a-zA-Z0-9_-]/g, "_");
       const blob = new Blob([JSON.stringify(bridgePayload, null, 2)], { type: "application/json;charset=utf-8;" });
       const u = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -4040,6 +4046,119 @@ files.download(out_file)`;
       document.body.removeChild(a);
       URL.revokeObjectURL(u);
       showToast(`已匯出服務建議書銜接檔 bridge_${safeJob}.json！`);
+    }
+
+    async function checkLocalBridgeHealth() {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 1800);
+      try {
+        const res = await fetch(`${LOCAL_BRIDGE_BASE}/health`, { signal: controller.signal, cache: "no-store" });
+        if (!res.ok) return { online: false, vendors: [] };
+        const data = await res.json();
+        return { online: data && data.status === "ok", vendors: Array.isArray(data.vendors) ? data.vendors : [] };
+      } catch (_) {
+        return { online: false, vendors: [] };
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    async function openLocalOutputPath(targetPath) {
+      if (!targetPath) return;
+      try {
+        await fetch(`${LOCAL_BRIDGE_BASE}/api/open-output`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ path: targetPath })
+        });
+      } catch (err) {
+        showToast(`無法開啟路徑：${err.message || err}`);
+      }
+    }
+
+    async function triggerOneClickBuildProposal() {
+      const bridgePayload = buildProposalBridgePayload();
+      if (!bridgePayload) return;
+      const btn = document.getElementById("btnOneClickBuildProposal");
+      const progBox = document.getElementById("reportBuildProgress");
+      const health = await checkLocalBridgeHealth();
+
+      if (!health.online) {
+        exportProposalBridgeJson();
+        if (progBox) {
+          progBox.className = "rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900";
+          progBox.innerHTML = `⚪ 偵測尚未啟動本機服務（或目前使用手機瀏覽），已自動改為下載 <code>bridge_${escapeHtml(String(bridgePayload.tender_basic.job_number || "CASE").replace(/[^a-zA-Z0-9_-]/g, "_"))}.json</code>。回到工作電腦執行 <code>bridge_from_radar.py</code> 或開啟 <code>local_bridge_server.py</code> 即可一鍵產出！`;
+        }
+        return;
+      }
+
+      const vendorSel = document.getElementById("reportVendorSelect");
+      const forceEnrichEl = document.getElementById("reportForceEnrich");
+      const vendorId = vendorSel ? vendorSel.value : "";
+      const forceEnrich = forceEnrichEl ? Boolean(forceEnrichEl.checked) : false;
+
+      if (btn) { btn.disabled = true; btn.textContent = "⏳ 正在背景建置 Word 與簡報中..."; }
+      if (progBox) {
+        progBox.className = "rounded-lg border border-sky-200 bg-sky-50 p-3 text-xs text-sky-900 space-y-2";
+        progBox.innerHTML = `<div class="font-bold">🚀 已送交本機服務（127.0.0.1:8765）執行雙軌建置＋歷年自動補查...</div><div id="buildStageText" class="text-slate-600 font-mono">啟動管線中...</div>`;
+      }
+
+      try {
+        const startRes = await fetch(`${LOCAL_BRIDGE_BASE}/api/build-proposal`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            bridge: bridgePayload,
+            vendor: vendorId,
+            force_enrich: forceEnrich,
+            open_outputs: true
+          })
+        });
+        const startData = await startRes.json();
+        if (!startRes.ok || !startData.ok) {
+          throw new Error(startData.error || `HTTP ${startRes.status}`);
+        }
+        const jobId = startData.job_id;
+        for (let tick = 0; tick < 120; tick++) {
+          await sleep(1200);
+          const jRes = await fetch(`${LOCAL_BRIDGE_BASE}/api/jobs/${encodeURIComponent(jobId)}`, { cache: "no-store" });
+          const jData = await jRes.json();
+          const stageEl = document.getElementById("buildStageText");
+          if (stageEl && jData.current_stage) {
+            stageEl.textContent = jData.current_stage;
+          }
+          if (jData.status === "done") {
+            const outs = jData.outputs || {};
+            if (progBox) {
+              progBox.className = "rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-950 space-y-2";
+              progBox.innerHTML = `
+                <div class="font-bold">✅ 雙軌服務建議書建置完成！已為您自動彈出 Google Drive 案件資料夾與 Word 初稿。</div>
+                <div class="text-[11px] text-emerald-800">🔒 內部報價與對手報告已獨立存於 <code>內部投標策略/</code>，絕不混入對外送審版。</div>
+                <div class="flex flex-wrap gap-2 pt-1">
+                  ${outs.case_dir ? `<button type="button" data-open-path="${escapeHtml(outs.case_dir)}" class="px-2.5 py-1.5 rounded bg-white border border-emerald-300 hover:bg-emerald-100 font-semibold">📂 開啟案件資料夾</button>` : ""}
+                  ${outs.proposal_docx ? `<button type="button" data-open-path="${escapeHtml(outs.proposal_docx)}" class="px-2.5 py-1.5 rounded bg-emerald-600 text-white hover:bg-emerald-700 font-semibold">📄 開啟送審 Word 建議書</button>` : ""}
+                  ${outs.internal_docx ? `<button type="button" data-open-path="${escapeHtml(outs.internal_docx)}" class="px-2.5 py-1.5 rounded bg-amber-100 border border-amber-300 text-amber-950 hover:bg-amber-200 font-semibold">🔒 開啟內部報價分析報告</button>` : ""}
+                </div>
+              `;
+              progBox.querySelectorAll("button[data-open-path]").forEach(ob => {
+                ob.addEventListener("click", () => openLocalOutputPath(ob.getAttribute("data-open-path")));
+              });
+            }
+            showToast("Word 服務建議書與內部策略報告建置完成！");
+            break;
+          }
+          if (jData.status === "error") {
+            throw new Error(jData.error || "本機建置失敗");
+          }
+        }
+      } catch (err) {
+        if (progBox) {
+          progBox.className = "rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-900";
+          progBox.innerHTML = `❌ 本機自動建置失敗（${escapeHtml(err.message || err)}）。建議點擊右側「📦 僅下載 JSON」手動執行 <code>bridge_from_radar.py</code>。`;
+        }
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = "🚀 一鍵自動建置 Word 服務建議書"; }
+      }
     }
 
     function copyReportMarkdown() {
@@ -4254,6 +4373,24 @@ files.download(out_file)`;
             <textarea id="reportUserNotes" rows="2" placeholder="例如：去年由 A 廠商以 92% 折數得標，評審特別重視工期控管與在地駐點經驗..." class="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900"></textarea>
           </div>
 
+          <div class="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 space-y-2 text-xs">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span id="localBridgeStatusBadge" class="font-medium text-slate-600">⏳ 偵測本機服務（127.0.0.1:8765）中...</span>
+              <label class="inline-flex items-center gap-1.5 text-slate-600 cursor-pointer">
+                <input id="reportForceEnrich" type="checkbox" class="rounded border-slate-300 text-slate-900 focus:ring-slate-900" />
+                <span>強制執行歷年資料自動補查</span>
+              </label>
+            </div>
+            <div id="localBridgeOptions" class="hidden flex flex-wrap items-center gap-2 pt-1 border-t border-slate-200">
+              <label for="reportVendorSelect" class="text-slate-600 font-semibold shrink-0">投標廠商：</label>
+              <select id="reportVendorSelect" class="flex-1 min-w-[200px] px-2.5 py-1 text-xs border border-slate-300 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-slate-900">
+                <option value="">恒典管理顧問有限公司（本家預設）</option>
+              </select>
+            </div>
+          </div>
+
+          <div id="reportBuildProgress" class="hidden"></div>
+
           <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
             <a href="${escapeHtml(detail.pccUrl || pccViewerUrl)}" target="_blank" rel="noopener" class="px-3 py-2 text-xs font-medium rounded-lg border border-slate-300 hover:bg-slate-50 text-slate-700">
               開啟政府電子採購網原公告
@@ -4262,8 +4399,11 @@ files.download(out_file)`;
               <button id="btnCopyReportMd" type="button" class="px-3 py-2 text-xs font-medium rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 transition">
                 📄 複製分析報告
               </button>
-              <button id="btnExportProposalBridge" type="button" class="px-4 py-2 text-xs sm:text-sm font-bold rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-sm transition">
-                📦 匯出給「服務建議書系統」(JSON)
+              <button id="btnExportProposalBridge" type="button" class="px-3 py-2 text-xs font-medium rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-950 transition">
+                📦 僅下載 JSON
+              </button>
+              <button id="btnOneClickBuildProposal" type="button" class="px-4 py-2 text-xs sm:text-sm font-bold rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-sm transition">
+                🚀 一鍵自動建置 Word 服務建議書
               </button>
             </div>
           </div>
@@ -4273,6 +4413,29 @@ files.download(out_file)`;
       document.getElementById("btnReportFetchAgency").addEventListener("click", () => fetchLiveAgencyHistoryForReport(item));
       document.getElementById("btnCopyReportMd").addEventListener("click", copyReportMarkdown);
       document.getElementById("btnExportProposalBridge").addEventListener("click", exportProposalBridgeJson);
+      document.getElementById("btnOneClickBuildProposal").addEventListener("click", triggerOneClickBuildProposal);
+
+      // Async probe local bridge server without blocking modal render
+      checkLocalBridgeHealth().then(health => {
+        const badge = document.getElementById("localBridgeStatusBadge");
+        const optsBox = document.getElementById("localBridgeOptions");
+        const sel = document.getElementById("reportVendorSelect");
+        const btn = document.getElementById("btnOneClickBuildProposal");
+        if (!badge) return;
+        if (health.online) {
+          badge.innerHTML = `🟢 <strong>本機服務已連線</strong>（可一鍵建置並自動開啟 Word＋Google Drive）`;
+          badge.className = "font-medium text-emerald-700";
+          if (optsBox && sel && health.vendors.length > 0) {
+            sel.innerHTML = health.vendors.map(v => `<option value="${escapeHtml(v.id)}">${escapeHtml(v.name)}</option>`).join("");
+            optsBox.classList.remove("hidden");
+          }
+          if (btn) btn.textContent = "🚀 一鍵自動建置 Word 服務建議書";
+        } else {
+          badge.innerHTML = `⚪ 手機／未開機模式（點擊主按鈕將自動下載 JSON 銜接檔）`;
+          badge.className = "font-medium text-slate-500";
+          if (btn) btn.textContent = "📦 下載服務建議書銜接檔 (JSON)";
+        }
+      });
 
       // Render competitor chart if Chart.js is available and competitors exist
       if (typeof Chart !== "undefined" && hist.competitors.length > 0) {

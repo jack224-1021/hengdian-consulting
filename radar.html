@@ -4053,26 +4053,44 @@ files.download(out_file)`;
       const timer = setTimeout(() => controller.abort(), 1800);
       try {
         const res = await fetch(`${LOCAL_BRIDGE_BASE}/health`, { signal: controller.signal, cache: "no-store" });
-        if (!res.ok) return { online: false, vendors: [] };
+        if (!res.ok) return { online: false, vendors: [], interactive_desktop: true };
         const data = await res.json();
-        return { online: data && data.status === "ok", vendors: Array.isArray(data.vendors) ? data.vendors : [] };
+        return {
+          online: data && data.status === "ok",
+          vendors: Array.isArray(data.vendors) ? data.vendors : [],
+          interactive_desktop: data.interactive_desktop !== false,
+          desktop: data.desktop || ""
+        };
       } catch (_) {
-        return { online: false, vendors: [] };
+        return { online: false, vendors: [], interactive_desktop: true };
       } finally {
         clearTimeout(timer);
       }
     }
 
     async function openLocalOutputPath(targetPath) {
-      if (!targetPath) return;
+      if (!targetPath) {
+        showToast("找不到目標檔案路徑，請直接查看案件資料夾");
+        return;
+      }
       try {
-        await fetch(`${LOCAL_BRIDGE_BASE}/api/open-output`, {
+        const res = await fetch(`${LOCAL_BRIDGE_BASE}/api/open-output`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ path: targetPath })
         });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) {
+          showToast(`❌ 開啟失敗：${data.error || `HTTP ${res.status}`}`);
+          return;
+        }
+        if (data.warning) {
+          showToast(`⚠️ ${data.warning}`);
+          return;
+        }
+        showToast("✅ 已為您開啟檔案／資料夾！");
       } catch (err) {
-        showToast(`無法開啟路徑：${err.message || err}`);
+        showToast(`❌ 無法連線本機服務（${err.message || err}），請雙擊 start_local_bridge.vbs`);
       }
     }
 
@@ -4138,10 +4156,15 @@ files.download(out_file)`;
                   ${outs.case_dir ? `<button type="button" data-open-path="${escapeHtml(outs.case_dir)}" class="px-2.5 py-1.5 rounded bg-white border border-emerald-300 hover:bg-emerald-100 font-semibold">📂 開啟案件資料夾</button>` : ""}
                   ${outs.proposal_docx ? `<button type="button" data-open-path="${escapeHtml(outs.proposal_docx)}" class="px-2.5 py-1.5 rounded bg-emerald-600 text-white hover:bg-emerald-700 font-semibold">📄 開啟送審 Word 建議書</button>` : ""}
                   ${outs.internal_docx ? `<button type="button" data-open-path="${escapeHtml(outs.internal_docx)}" class="px-2.5 py-1.5 rounded bg-amber-100 border border-amber-300 text-amber-950 hover:bg-amber-200 font-semibold">🔒 開啟內部報價分析報告</button>` : ""}
+                  ${outs.case_dir ? `<button type="button" data-copy-path="${escapeHtml(outs.case_dir)}" class="px-2.5 py-1.5 rounded bg-slate-100 border border-slate-300 text-slate-800 hover:bg-slate-200 font-semibold">📋 複製案件資料夾路徑</button>` : ""}
                 </div>
+                ${outs.case_dir ? `<div class="text-[11px] font-mono text-slate-600 select-all break-all pt-1">📁 ${escapeHtml(outs.case_dir)}</div>` : ""}
               `;
               progBox.querySelectorAll("button[data-open-path]").forEach(ob => {
                 ob.addEventListener("click", () => openLocalOutputPath(ob.getAttribute("data-open-path")));
+              });
+              progBox.querySelectorAll("button[data-copy-path]").forEach(cb => {
+                cb.addEventListener("click", () => copyTextFallback(cb.getAttribute("data-copy-path")).then(() => showToast("已複製案件資料夾路徑！")));
               });
             }
             showToast("Word 服務建議書與內部策略報告建置完成！");
@@ -4423,8 +4446,13 @@ files.download(out_file)`;
         const btn = document.getElementById("btnOneClickBuildProposal");
         if (!badge) return;
         if (health.online) {
-          badge.innerHTML = `🟢 <strong>本機服務已連線</strong>（可一鍵建置並自動開啟 Word＋Google Drive）`;
-          badge.className = "font-medium text-emerald-700";
+          if (health.interactive_desktop === false) {
+            badge.innerHTML = `⚠️ <strong>本機服務在背景隔離桌面</strong>（請雙擊資料夾內 <code>start_local_bridge.vbs</code> 以正常彈出視窗）`;
+            badge.className = "font-medium text-amber-700";
+          } else {
+            badge.innerHTML = `🟢 <strong>本機服務已連線</strong>（可一鍵建置並自動開啟 Word＋Google Drive）`;
+            badge.className = "font-medium text-emerald-700";
+          }
           if (optsBox && sel && health.vendors.length > 0) {
             sel.innerHTML = health.vendors.map(v => `<option value="${escapeHtml(v.id)}">${escapeHtml(v.name)}</option>`).join("");
             optsBox.classList.remove("hidden");

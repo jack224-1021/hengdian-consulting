@@ -222,10 +222,47 @@ def parse_detail_fields(detail: dict) -> dict:
     }
 
 
+def _parse_money_int(val) -> int | None:
+    if isinstance(val, (int, float)) and val > 0:
+        return int(round(val))
+    digits = re.sub(r"[^\d]", "", str(val or ""))
+    return int(digits) if digits and int(digits) > 0 else None
+
+
+def is_deadline_expired(deadline_str: str) -> bool:
+    if not deadline_str:
+        return False
+    m = re.search(r"(\d{3})/(\d{1,2})/(\d{1,2})(?:\s+(\d{1,2}):(\d{2}))?", str(deadline_str))
+    if not m:
+        return False
+    y = int(m.group(1)) + 1911
+    mo = int(m.group(2))
+    d = int(m.group(3))
+    hh = int(m.group(4)) if m.group(4) else 17
+    mm = int(m.group(5)) if m.group(5) else 0
+    try:
+        dt = datetime.datetime(y, mo, d, hh, mm, 0)
+        return dt < datetime.datetime.now()
+    except ValueError:
+        return False
+
+
 def save_2yr_payload(out_file: str, records_map: dict, details_map: dict) -> tuple[list, dict]:
     sorted_records = sorted(records_map.values(), key=lambda x: str(x.get("date", "")), reverse=True)
     valid_dkeys = {f"{r.get('unit_id', '')}__{r.get('job_number', '')}" for r in sorted_records}
     cleaned_details = {k: v for k, v in details_map.items() if k in valid_dkeys}
+    for r in sorted_records:
+        dk = f"{r.get('unit_id', '')}__{r.get('job_number', '')}"
+        det = cleaned_details.get(dk)
+        if det:
+            if not r.get("award_amount") and det.get("amount"):
+                amt = _parse_money_int(det.get("amount"))
+                if amt:
+                    r["award_amount"] = amt
+            if not r.get("budget_amount") and det.get("budget"):
+                bud = _parse_money_int(det.get("budget"))
+                if bud:
+                    r["budget_amount"] = bud
     payload = {
         "generated_at": datetime.datetime.now().isoformat(),
         "record_count": len(sorted_records),
@@ -238,17 +275,26 @@ def save_2yr_payload(out_file: str, records_map: dict, details_map: dict) -> tup
     return sorted_records, cleaned_details
 
 
-def save_daily_payload(daily_file: str, daily_dates: list, daily_records: list, daily_details: dict) -> None:
-    if not daily_records:
+def save_daily_payload(
+    daily_file: str,
+    daily_dates: list,
+    daily_records: list,
+    daily_details: dict,
+    open_tenders: list | None = None,
+) -> None:
+    if not daily_records and not open_tenders:
         return
     sorted_dates = sorted({str(d) for d in daily_dates if d}, reverse=True)
     sorted_recs = sorted(daily_records, key=lambda x: str(x.get("date", "")), reverse=True)
+    sorted_open = sorted(open_tenders or [], key=lambda x: str(x.get("date", "")), reverse=True)
     daily_payload = {
         "generated_at": datetime.datetime.now().isoformat(),
         "latest_date": sorted_dates[0] if sorted_dates else "",
         "dates": sorted_dates,
         "record_count": len(sorted_recs),
+        "open_tender_count": len(sorted_open),
         "records": sorted_recs,
+        "open_tenders": sorted_open,
         "details": daily_details,
     }
     with open(daily_file, "w", encoding="utf-8") as f:
@@ -288,6 +334,7 @@ def main():
     parser.add_argument("--max-daily-details", type=int, default=25, help="本次最多補抓幾筆每日公告詳情（優先抓取 Tab 2 招標中重點案）")
     parser.add_argument("--token", default="", help="選填 OpenFun API Token（亦可設 OPENFUN_API_TOKEN 或 .openfun_token）")
     parser.add_argument("--force-daily", action="store_true", help="忽略已快取日期，強制重抓近 3 個工作日清單")
+    parser.add_argument("--open-period-days", type=int, default=30, help="同步等標期內（未截標）公告之回溯天數")
     parser.add_argument("--no-push", action="store_true", help="只存檔到 Google Drive 資料夾，不執行 git push")
     parser.add_argument("--daily-only", action="store_true", help="只抓最新 3 日全量公告 pcc_daily.json（最省請求、不易觸發 429）")
     args = parser.parse_args()
@@ -319,13 +366,13 @@ def main():
             print(f"[警告] 讀取舊庫失敗，將重新建立：{e}")
 
     # 1. 依關鍵字抓取近 2 年決標案（--daily-only 且已有 pcc_2yr.json 時略過改寫）
+    rate_limited_abort = False
     if not (args.daily_only and os.path.exists(out_file)):
         new_cnt = 0
         if args.daily_only:
             args.keywords = []
             args.max_details = 0
         consecutive_429 = 0
-        rate_limited_abort = False
 
         for kw in args.keywords:
             if rate_limited_abort:
@@ -417,6 +464,7 @@ def main():
     daily_rec_map = {}
     cached_dates = set()
     daily_details = {}
+    prev_open_map = {}
     if os.path.exists(daily_file):
         try:
             with open(daily_file, "r", encoding="utf-8") as f:
@@ -430,9 +478,13 @@ def main():
             for cd in old_daily.get("dates", []):
                 if cd:
                     cached_dates.add(str(cd))
+            for ot in old_daily.get("open_tenders", []) or []:
+                dk = f"{ot.get('unit_id', '')}__{ot.get('job_number', '')}"
+                if ot.get("brief") and not is_deadline_expired((old_daily.get("details", {}) or {}).get(dk, {}).get("deadline", "")):
+                    prev_open_map[dk] = ot
             daily_details = old_daily.get("details", {}) or {}
             if daily_rec_map:
-                print(f"[載入每日快取] 現有 {len(cached_dates)} 日共 {len(daily_rec_map)} 筆公告、{len(daily_details)} 筆詳情")
+                print(f"[載入每日快取] 現有 {len(cached_dates)} 日共 {len(daily_rec_map)} 筆公告、{len(daily_details)} 筆詳情、{len(prev_open_map)} 筆等標期內")
         except Exception as e:
             print(f"[警告] 讀取每日快取失敗，將重新建立：{e}")
 
@@ -536,12 +588,58 @@ def main():
             pass
         time.sleep(1.0)
 
-    if daily_records:
-        # 清理超過 keep_dates 的舊詳情鍵值
-        valid_daily_keys = {f"{r.get('unit_id', '')}__{r.get('job_number', '')}" for r in daily_records}
+    if daily_records or prev_open_map:
+        # 補抓近 N 日「等標期內（尚未截標）」核心領域招標公告（比照採購網 dateType=isSpdt）
+        spdt_cutoff = (datetime.date.today() - datetime.timedelta(days=max(7, args.open_period_days))).strftime("%Y%m%d")
+        open_map = dict(prev_open_map)
+        for rec in daily_records:
+            btype = str((rec.get("brief") or {}).get("type", ""))
+            if ("招標" in btype or "公開取得" in btype or "公開徵求" in btype or "公開閱覽" in btype) and "決標" not in btype and "無法決標" not in btype:
+                dk = f"{rec.get('unit_id', '')}__{rec.get('job_number', '')}"
+                det_dl = (daily_details.get(dk) or {}).get("deadline", "")
+                if not is_deadline_expired(det_dl):
+                    open_map[dk] = rec
+
+        if not list_429_aborted and not rate_limited_abort:
+            spdt_kws = ["出流管制", "水土保持", "委託設計監造", "排水", "水利"]
+            consec_429 = 0
+            for kw in spdt_kws:
+                if consec_429 >= 2:
+                    break
+                try:
+                    data = fetch_json(f"{API_BASE}/searchbytitle?query={urllib.parse.quote(kw)}&page=1", timeout=12, token=token)
+                    consec_429 = 0
+                    for rec in data.get("records", []):
+                        d = str(rec.get("date", ""))
+                        if d < spdt_cutoff:
+                            continue
+                        btype = str((rec.get("brief") or {}).get("type", ""))
+                        if "決標" in btype or "無法決標" in btype or "拒絕往來" in btype:
+                            continue
+                        if not ("招標" in btype or "公開取得" in btype or "公開徵求" in btype or "公開閱覽" in btype):
+                            continue
+                        dk = f"{rec.get('unit_id', '')}__{rec.get('job_number', '')}"
+                        if dk not in open_map or str(open_map[dk].get("date", "")) < d:
+                            open_map[dk] = rec
+                except RateLimitError:
+                    consec_429 += 1
+                except Exception:
+                    pass
+                time.sleep(1.0)
+
+        # 移除截止日期已過期的項目
+        open_tenders = [
+            rec for dk, rec in open_map.items()
+            if str(rec.get("date", "")) >= spdt_cutoff and not is_deadline_expired((daily_details.get(dk) or {}).get("deadline", ""))
+        ]
+
+        # 清理不再使用的詳情鍵值（保留 daily_records 與 open_tenders 兩邊都有用到的）
+        valid_daily_keys = {f"{r.get('unit_id', '')}__{r.get('job_number', '')}" for r in daily_records} | {
+            f"{r.get('unit_id', '')}__{r.get('job_number', '')}" for r in open_tenders
+        }
         daily_details = {k: v for k, v in daily_details.items() if k in valid_daily_keys}
-        save_daily_payload(daily_file, daily_dates, daily_records, daily_details)
-        print(f"[每日存檔] {daily_file}（{len(daily_dates)} 日共 {len(daily_records)} 筆｜含 {len(daily_details)} 筆詳情）")
+        save_daily_payload(daily_file, daily_dates, daily_records, daily_details, open_tenders=open_tenders)
+        print(f"[每日存檔] {daily_file}（{len(daily_dates)} 日共 {len(daily_records)} 筆｜等標期內 {len(open_tenders)} 筆｜含 {len(daily_details)} 筆詳情）")
     else:
         print("[每日存檔] 本次未取得有效每日公告資料（請檢查限流或稍後重試）。")
 

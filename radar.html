@@ -257,6 +257,12 @@
             </button>
             <button id="radarBtnFetch3Days" type="button" class="px-3 py-2 text-sm font-medium rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 transition">近 3 日</button>
             <button id="radarBtnFetch7Days" type="button" class="px-3 py-2 text-sm font-medium rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 transition">近 7 日</button>
+            <button id="radarBtnOpenPeriod" type="button" title="比照政府電子採購網「等標期內 (isSpdt)」條件，彙整目前尚未截止投標之全部工程／勞務案" class="inline-flex items-center gap-1 px-3.5 py-2 text-sm font-bold rounded-lg bg-sky-100 hover:bg-sky-200 text-sky-950 border border-sky-300 transition shadow-sm">
+              ⏳ 等標期內（未截標）
+            </button>
+            <a href="https://web.pcc.gov.tw/prkms/tender/common/basic/readTenderBasic?tenderType=TENDER_DECLARATION&dateType=isSpdt&tenderWay=TENDER_WAY_ALL_DECLARATION&radProctrgCate=RAD_PROCTRG_CATE_3" target="_blank" rel="noopener" title="直接開啟政府電子採購網官方「等標期內（勞務類）」查詢結果頁交叉比對" class="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-medium rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 transition">
+              🏛️ 採購網原頁(等標期內)
+            </a>
           </div>
         </div>
 
@@ -290,14 +296,24 @@
       </div>
 
       <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
-        <div class="md:col-span-6 relative">
+        <div class="md:col-span-5 relative">
           <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"></i>
           <input id="radarSearchInput" type="text" placeholder="搜尋關鍵字（例如：出流管制、水土保持、排水、監造、台南、高雄）..." class="w-full pl-9 pr-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900" />
         </div>
-        <div class="md:col-span-6 flex flex-wrap items-center gap-3 text-xs sm:text-sm">
+        <div class="md:col-span-7 flex flex-wrap items-center gap-2 text-xs">
+          <div class="inline-flex items-center gap-1.5 bg-slate-50 px-2.5 py-1.5 rounded-lg border border-slate-200" title="比照採購網進階查詢「截止投標」區間設定">
+            <span class="font-semibold text-slate-600 shrink-0">截止投標區間：</span>
+            <input id="radarDeadlineStart" type="date" class="px-1.5 py-0.5 border border-slate-300 rounded bg-white text-xs" />
+            <span class="text-slate-400">~</span>
+            <input id="radarDeadlineEnd" type="date" class="px-1.5 py-0.5 border border-slate-300 rounded bg-white text-xs" />
+          </div>
+          <select id="radarSortSelect" class="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-xs font-medium text-slate-700">
+            <option value="announce_desc">排序：最新公告日優先</option>
+            <option value="deadline_asc">排序：即將截標優先</option>
+          </select>
           <label class="inline-flex items-center gap-2 cursor-pointer select-none bg-slate-50 px-3 py-1.5 rounded-lg border border-slate-200">
             <input id="radarChkOpenOnly" type="checkbox" checked class="w-4 h-4 rounded text-slate-900 focus:ring-slate-900" />
-            <span class="font-medium text-slate-700">僅顯示尚未截止投標（已讀取詳情者自動過濾過期）</span>
+            <span class="font-medium text-slate-700">僅顯示尚未截止投標</span>
           </label>
         </div>
       </div>
@@ -838,6 +854,8 @@
       const companies = parseCompanies(brief);
       const city = detectCity(unitName, title);
       const key = `${rec.unit_id || ""}__${rec.job_number || ""}`;
+      const awardAmount = Number(rec.award_amount || rec.awardAmount || 0) || 0;
+      const budgetAmount = Number(rec.budget_amount || rec.budgetAmount || 0) || 0;
 
       return {
         key,
@@ -850,7 +868,9 @@
         category: String(brief.category || "未分類"),
         isEngineering: isEngineeringRecord(rec),
         city,
-        companies
+        companies,
+        awardAmount,
+        budgetAmount
       };
     }
 
@@ -2353,16 +2373,44 @@ files.download(out_file)`;
       }
     }
 
+    function deduplicateRecordsByTender(records) {
+      const byKey = new Map();
+      (records || []).forEach(r => {
+        if (!r || !r.key) return;
+        const prev = byKey.get(r.key);
+        if (!prev) {
+          byKey.set(r.key, r);
+          return;
+        }
+        const rDate = String(r.date || "");
+        const pDate = String(prev.date || "");
+        const rCorr = String(r.type || "").includes("更正") ? 1 : 0;
+        const pCorr = String(prev.type || "").includes("更正") ? 1 : 0;
+        if (rDate > pDate || (rDate === pDate && rCorr > pCorr)) {
+          byKey.set(r.key, {
+            ...r,
+            awardAmount: Number(r.awardAmount || prev.awardAmount || 0),
+            budgetAmount: Number(r.budgetAmount || prev.budgetAmount || 0),
+            companies: (r.companies && r.companies.length >= (prev.companies || []).length) ? r.companies : prev.companies
+          });
+        } else if (!prev.awardAmount && r.awardAmount) {
+          prev.awardAmount = r.awardAmount;
+        }
+      });
+      return Array.from(byKey.values());
+    }
+
     function computeAndRenderAnalyticsStats(catItems) {
+      const uniqueItems = deduplicateRecordsByTender(catItems);
       const amounts = [];
       const ratios = [];
       const bidderCounts = [];
       const winnerSet = new Set();
 
-      catItems.forEach(item => {
+      uniqueItems.forEach(item => {
         const d = state.detailsCache[item.key] || {};
-        const amt = parseMoneyToNumber(d.amount);
-        const bud = parseMoneyToNumber(d.budget);
+        const amt = parseMoneyToNumber(d.amount) || Number(item.awardAmount || 0);
+        const bud = parseMoneyToNumber(d.budget) || Number(item.budgetAmount || 0);
         if (amt > 0) amounts.push(amt);
         if (amt > 0 && bud > 0) {
           const r = (amt / bud) * 100;
@@ -2388,7 +2436,7 @@ files.download(out_file)`;
       const maxRatio = ratios.length > 0 ? Math.max(...ratios) : 0;
       const avgBidders = bidderCounts.length > 0 ? bidderCounts.reduce((s, x) => s + x, 0) / bidderCounts.length : 0;
 
-      document.getElementById("akpiCount").textContent = `${catItems.length.toLocaleString()} 件`;
+      document.getElementById("akpiCount").textContent = `${uniqueItems.length.toLocaleString()} 件`;
       document.getElementById("akpiWithAmount").textContent = `已解析金額：${amounts.length} 件`;
       document.getElementById("akpiMedian").textContent = formatMoneyShort(median);
       document.getElementById("akpiAvg").textContent = `平均：${formatMoneyShort(avg)}`;
@@ -2490,21 +2538,31 @@ files.download(out_file)`;
     }
 
     function renderAnalyticsCompanyTable(catItems) {
+      const uniqueItems = deduplicateRecordsByTender(catItems);
       const compMap = {};
-      catItems.forEach(item => {
+      uniqueItems.forEach(item => {
         const d = state.detailsCache[item.key] || {};
-        const amt = parseMoneyToNumber(d.amount);
+        const amt = parseMoneyToNumber(d.amount) || Number(item.awardAmount || 0);
         const dWinners = Array.isArray(d.winnerNames) ? d.winnerNames : [];
-        item.companies.forEach(c => {
+        const winFlags = (item.companies || []).map(c =>
+          c.isWinner || dWinners.some(w => w.includes(c.name) || c.name.includes(w)) || (!c.hasKeyInfo && dWinners.length === 0 && item.companies.length === 1)
+        );
+        const winnersInRec = winFlags.filter(Boolean).length;
+        const isMultiWinner = winnersInRec > 1;
+        const isSingleVendor = (item.companies || []).length <= 1;
+
+        (item.companies || []).forEach((c, idx) => {
           if (!compMap[c.name]) {
-            compMap[c.name] = { name: c.name, taxId: c.taxId || "", wins: 0, bids: 0, totalAmt: 0, amtWins: 0 };
+            compMap[c.name] = { name: c.name, taxId: c.taxId || "", wins: 0, bids: 0, totalAmt: 0, amtWins: 0, multiWinnerWins: 0, singleVendorWins: 0 };
           }
           const rec = compMap[c.name];
           if (!rec.taxId && c.taxId) rec.taxId = c.taxId;
           rec.bids++;
-          const won = c.isWinner || dWinners.some(w => w.includes(c.name) || c.name.includes(w)) || (!c.hasKeyInfo && dWinners.length === 0 && item.companies.length === 1);
+          const won = winFlags[idx];
           if (won) {
             rec.wins++;
+            if (isMultiWinner) rec.multiWinnerWins++;
+            if (isSingleVendor) rec.singleVendorWins++;
             if (amt > 0) {
               rec.totalAmt += amt;
               rec.amtWins++;
@@ -2525,8 +2583,12 @@ files.download(out_file)`;
       }
 
       tbody.innerHTML = list.slice(0, 60).map((c, idx) => {
-        const winRate = c.bids > 0 ? ((c.wins / c.bids) * 100).toFixed(0) : 0;
+        const winRate = c.bids > 0 ? Number(((c.wins / c.bids) * 100).toFixed(1)) : 0;
         const avgAmt = c.amtWins > 0 ? c.totalAmt / c.amtWins : 0;
+        const rateBadges = [];
+        if (c.bids < 3) rateBadges.push(`<span class="px-1 py-0.5 text-[9px] rounded bg-slate-100 text-slate-500">樣本&lt;3</span>`);
+        if (c.multiWinnerWins > 0) rateBadges.push(`<span class="px-1 py-0.5 text-[9px] rounded bg-amber-50 text-amber-700 border border-amber-200">含複數決標</span>`);
+        if (c.singleVendorWins > 0 && c.singleVendorWins === c.bids) rateBadges.push(`<span class="px-1 py-0.5 text-[9px] rounded bg-slate-100 text-slate-500">單家/議價</span>`);
         return `
           <tr class="hover:bg-slate-50 transition">
             <td class="py-2.5 px-3 font-mono text-slate-500">#${idx + 1}</td>
@@ -2536,7 +2598,10 @@ files.download(out_file)`;
             </td>
             <td class="py-2.5 px-3 text-right font-bold text-amber-700">${c.wins} 次</td>
             <td class="py-2.5 px-3 text-right text-slate-600">${c.bids} 次</td>
-            <td class="py-2.5 px-3 text-right font-medium text-sky-700">${winRate}%</td>
+            <td class="py-2.5 px-3 text-right">
+              <div class="font-medium text-sky-700">${winRate}%</div>
+              ${rateBadges.length ? `<div class="flex justify-end gap-1 mt-0.5">${rateBadges.join("")}</div>` : ""}
+            </td>
             <td class="py-2.5 px-3 text-right">
               <div class="font-bold text-emerald-700">${formatMoneyShort(c.totalAmt)}</div>
               ${c.wins > 0 && c.amtWins < c.wins ? `<div class="text-[10px] text-slate-400">已讀 ${c.amtWins}/${c.wins} 筆金額</div>` : ""}
@@ -2595,8 +2660,8 @@ files.download(out_file)`;
 
       tbody.innerHTML = pageItems.map(item => {
         const d = state.detailsCache[item.key] || {};
-        const amt = parseMoneyToNumber(d.amount);
-        const bud = parseMoneyToNumber(d.budget);
+        const amt = parseMoneyToNumber(d.amount) || Number(item.awardAmount || 0);
+        const bud = parseMoneyToNumber(d.budget) || Number(item.budgetAmount || 0);
         const ratioStr = (amt > 0 && bud > 0) ? `${((amt / bud) * 100).toFixed(1)}%` : "";
         const dWinners = Array.isArray(d.winnerNames) ? d.winnerNames : [];
         const vendorsHtml = item.companies.map(c => {
@@ -2746,6 +2811,14 @@ files.download(out_file)`;
         }
         if (!it) continue;
         if (String(it.date || "") < cutoff) continue;
+        if ((it.awardAmount > 0 || it.budgetAmount > 0)) {
+          const prevDet = state.detailsCache[it.key] || {};
+          state.detailsCache[it.key] = {
+            ...prevDet,
+            amount: prevDet.amount || (it.awardAmount > 0 ? String(it.awardAmount) : ""),
+            budget: prevDet.budget || (it.budgetAmount > 0 ? String(it.budgetAmount) : "")
+          };
+        }
         const uk = `${it.date}_${it.key}`;
         if (seen.has(uk)) continue;
         seen.add(uk);
@@ -2811,6 +2884,9 @@ files.download(out_file)`;
           }
 
           state.rawRecords = allRaw;
+          if (Array.isArray(json.open_tenders) && json.open_tenders.length > 0) {
+            radarState.cloudOpenTenders = json.open_tenders;
+          }
           const latestYmd = json.latest_date || (json.dates && json.dates[0]) || "";
           if (latestYmd) {
             state.latestDateStr = latestYmd;
@@ -2869,6 +2945,9 @@ files.download(out_file)`;
             }
           }
           state.rawRecords = allRaw;
+          if (Array.isArray(json.open_tenders) && json.open_tenders.length > 0) {
+            radarState.cloudOpenTenders = json.open_tenders;
+          }
           const latestYmd = String((allRaw[0] && allRaw[0].date) || "");
           if (latestYmd) {
             state.latestDateStr = latestYmd;
@@ -2885,6 +2964,14 @@ files.download(out_file)`;
           for (const rec of allRaw) {
             const parsed = rec.brief ? parseRecordToAward(rec) : rec;
             if (!parsed || !parsed.key) continue;
+            if ((parsed.awardAmount > 0 || parsed.budgetAmount > 0)) {
+              const prevDet = state.detailsCache[parsed.key] || {};
+              state.detailsCache[parsed.key] = {
+                ...prevDet,
+                amount: prevDet.amount || (parsed.awardAmount > 0 ? String(parsed.awardAmount) : ""),
+                budget: prevDet.budget || (parsed.budgetAmount > 0 ? String(parsed.budgetAmount) : "")
+              };
+            }
             const uk = `${parsed.date}_${parsed.key}`;
             if (seenKeys.has(uk)) continue;
             seenKeys.add(uk);
@@ -3221,8 +3308,13 @@ files.download(out_file)`;
     const radarState = {
       parsedTenders: [],
       filteredTenders: [],
+      cloudOpenTenders: [],
       selectedCity: "ALL",
       selectedTrack: "ALL",
+      presetMode: "3d",
+      deadlineStart: "",
+      deadlineEnd: "",
+      sortMode: "announce_desc",
       openOnly: true,
       searchText: "",
       currentPage: 1,
@@ -3377,32 +3469,172 @@ files.download(out_file)`;
       }
     }
 
-    function parseRocDeadlineStatus(deadlineStr) {
-      if (!deadlineStr) return { label: "", expired: false };
+    function setRadarPresetStyle(mode) {
+      radarState.presetMode = mode;
+      const btnMap = {
+        range: document.getElementById("radarBtnFetchRange"),
+        "3d": document.getElementById("radarBtnFetch3Days"),
+        "7d": document.getElementById("radarBtnFetch7Days"),
+        spdt: document.getElementById("radarBtnOpenPeriod")
+      };
+      Object.entries(btnMap).forEach(([k, el]) => {
+        if (!el) return;
+        const active = k === mode;
+        if (k === "spdt") {
+          el.className = active
+            ? "inline-flex items-center gap-1 px-3.5 py-2 text-sm font-bold rounded-lg bg-sky-600 text-white border border-sky-700 shadow-sm transition"
+            : "inline-flex items-center gap-1 px-3.5 py-2 text-sm font-bold rounded-lg bg-sky-100 hover:bg-sky-200 text-sky-950 border border-sky-300 transition shadow-sm";
+        } else if (k === "range") {
+          el.className = active
+            ? "inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold rounded-lg bg-slate-900 hover:bg-slate-800 text-white transition shadow-sm"
+            : "inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold rounded-lg bg-slate-700 hover:bg-slate-800 text-white transition shadow-sm";
+        } else {
+          el.className = active
+            ? "px-3 py-2 text-sm font-bold rounded-lg bg-slate-900 text-white shadow-sm transition"
+            : "px-3 py-2 text-sm font-medium rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 transition";
+        }
+      });
+    }
+
+    async function loadRadarOpenPeriod() {
+      radarAutoToken++;
+      radarState.isDemoMode = false;
+      setRadarPresetStyle("spdt");
+      radarState.openOnly = true;
+      const chkOpen = document.getElementById("radarChkOpenOnly");
+      if (chkOpen) chkOpen.checked = true;
+
+      document.getElementById("radarAlertBanner").classList.add("hidden");
+      setApiStatus("loading", "掃描等標期內未截標公告中（近 45 日）...");
+
+      const now = new Date();
+      const todayDash = now.toISOString().slice(0, 10);
+      const cut45 = new Date(now);
+      cut45.setDate(cut45.getDate() - 45);
+      const cutoff45Ymd = cut45.toISOString().slice(0, 10).replace(/-/g, "");
+      if (!document.getElementById("radarDeadlineStart").value) {
+        document.getElementById("radarDeadlineStart").value = todayDash;
+        radarState.deadlineStart = todayDash;
+      }
+
+      const poolMap = new Map();
+      const addRawList = (list) => {
+        (list || []).forEach(rec => {
+          if (!rec || !rec.brief) return;
+          const k = `${rec.unit_id || ""}__${rec.job_number || ""}`;
+          const prev = poolMap.get(k);
+          if (!prev || String(rec.date || "") >= String(prev.date || "")) {
+            poolMap.set(k, rec);
+          }
+        });
+      };
+
+      // Seed immediately with already-loaded records & cloud open_tenders
+      addRawList(state.rawRecords);
+      addRawList(radarState.cloudOpenTenders);
+      syncRawRecordsToRadar(Array.from(poolMap.values()), []);
+      document.getElementById("radarKpiQueryRange").textContent = "等標期內（尚未截標案件）";
+
+      // Live search across core service keywords (past 45 days) + recent uncached dates
+      const spdtKeywords = ["出流管制", "水土保持", "委託設計監造", "排水", "水利", "測量", "顧問"];
+      let rateLimited = false;
+      for (let i = 0; i < spdtKeywords.length && !rateLimited; i++) {
+        const kw = spdtKeywords[i];
+        setApiStatus("loading", `等標期內補查「${kw}」（${i + 1}/${spdtKeywords.length}）...`);
+        for (let page = 1; page <= 2 && !rateLimited; page++) {
+          const url = `${API_BASE}/searchbytitle?query=${encodeURIComponent(kw)}&page=${page}`;
+          const cached = Boolean(getCachedApi(url, 12 * 3600 * 1000));
+          try {
+            const data = await fetchJsonWithTimeout(url, 10000);
+            const recs = Array.isArray(data.records) ? data.records : [];
+            if (recs.length === 0) break;
+            let allOlder = true;
+            for (const rec of recs) {
+              if (String(rec.date || "") >= cutoff45Ymd) {
+                allOlder = false;
+                addRawList([rec]);
+              }
+            }
+            if (allOlder) break;
+          } catch (e) {
+            if (String(e.message || "").includes("429")) rateLimited = true;
+            break;
+          }
+          if (!cached) await sleep(500);
+        }
+      }
+
+      // Also scan recent 14 days by date (using cached dates first without extra API load)
+      for (let offset = 0; offset < 14 && !rateLimited; offset++) {
+        const d = new Date(now);
+        d.setDate(d.getDate() - offset);
+        const ymd = d.toISOString().slice(0, 10).replace(/-/g, "");
+        const url = `${API_BASE}/listbydate?date=${ymd}`;
+        const cached = Boolean(getCachedApi(url, 12 * 3600 * 1000));
+        if (!cached && offset >= 7) continue; // Keep live date calls polite; <=7d fetched if missing
+        try {
+          const data = await fetchJsonWithTimeout(url, 10000);
+          if (data && Array.isArray(data.records)) addRawList(data.records);
+        } catch (e) {
+          if (String(e.message || "").includes("429")) rateLimited = true;
+        }
+        if (!cached) await sleep(500);
+      }
+
+      const combinedRaw = Array.from(poolMap.values());
+      if (combinedRaw.length > 0) {
+        syncRawRecordsToRadar(combinedRaw, []);
+        document.getElementById("radarKpiQueryRange").textContent = "等標期內（近 45 日未截標）";
+      }
+
+      setApiStatus(rateLimited ? "ok" : "ok", rateLimited ? "等標期內（已載入快取＋雲端資料）" : "等標期內（已同步）");
+      showToast(
+        rateLimited
+          ? "已載入快取與雲端「等標期內」案件（採購網 API 目前限流，仍可點「採購網原頁」對照）"
+          : `已彙整等標期內共 ${radarState.filteredTenders.length} 筆候選標案，正在背景驗證截止日期...`
+      );
+    }
+
+    function parseRocDeadlineDateObj(deadlineStr) {
+      if (!deadlineStr) return null;
       const m = String(deadlineStr).match(/(\d{3})\/(\d{1,2})\/(\d{1,2})(?:\s+(\d{1,2}):(\d{2}))?/);
-      if (!m) return { label: deadlineStr, expired: false };
+      if (!m) return null;
       const year = parseInt(m[1], 10) + 1911;
       const month = parseInt(m[2], 10) - 1;
       const day = parseInt(m[3], 10);
       const hh = m[4] ? parseInt(m[4], 10) : 17;
       const mm = m[5] ? parseInt(m[5], 10) : 0;
-      const target = new Date(year, month, day, hh, mm, 0);
+      return new Date(year, month, day, hh, mm, 0);
+    }
+
+    function parseRocDeadlineStatus(deadlineStr) {
+      if (!deadlineStr) return { label: "", expired: false, targetMs: null };
+      const target = parseRocDeadlineDateObj(deadlineStr);
+      if (!target) return { label: deadlineStr, expired: false, targetMs: null };
       const now = new Date();
-      if (target < now) return { label: "已截止", expired: true };
-      const diffDays = Math.floor((new Date(year, month, day) - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / 86400000);
-      if (diffDays === 0) return { label: "今日截標", expired: false };
-      return { label: `剩 ${diffDays} 天`, expired: false };
+      if (target < now) return { label: "已截止", expired: true, targetMs: target.getTime() };
+      const diffDays = Math.floor((new Date(target.getFullYear(), target.getMonth(), target.getDate()) - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / 86400000);
+      if (diffDays === 0) return { label: "今日截標", expired: false, targetMs: target.getTime() };
+      return { label: `剩 ${diffDays} 天`, expired: false, targetMs: target.getTime() };
     }
 
     function applyRadarFiltersAndRender() {
       const kw = radarState.searchText.trim().toLowerCase();
+      const dlStartMs = radarState.deadlineStart ? new Date(radarState.deadlineStart + "T00:00:00").getTime() : null;
+      const dlEndMs = radarState.deadlineEnd ? new Date(radarState.deadlineEnd + "T23:59:59").getTime() : null;
+
       const baseMatched = radarState.parsedTenders.filter(item => {
         if (radarState.selectedTrack === "HYDRO_PLAN" && !item.isHydroPlan) return false;
         if (radarState.selectedTrack === "DESIGN_SUPERVISION" && !item.isDesignSup) return false;
         if (radarState.selectedTrack === "HENGDIAN_DIRECT" && !item.isHengdianDirect) return false;
-        if (radarState.openOnly && radarState.detailsCache[item.key]) {
-          const st = parseRocDeadlineStatus(radarState.detailsCache[item.key].deadline);
-          if (st.expired) return false;
+        const det = radarState.detailsCache[item.key];
+        if (det) {
+          const st = parseRocDeadlineStatus(det.deadline);
+          if (radarState.openOnly && st.expired) return false;
+          if (st.targetMs !== null) {
+            if (dlStartMs !== null && st.targetMs < dlStartMs) return false;
+            if (dlEndMs !== null && st.targetMs > dlEndMs) return false;
+          }
         }
         if (kw) {
           const hay = `${item.unitName} ${item.title} ${item.city} ${item.category}`.toLowerCase();
@@ -3410,6 +3642,19 @@ files.download(out_file)`;
         }
         return true;
       });
+
+      if (radarState.sortMode === "deadline_asc") {
+        baseMatched.sort((a, b) => {
+          const da = radarState.detailsCache[a.key] ? parseRocDeadlineStatus(radarState.detailsCache[a.key].deadline).targetMs : null;
+          const db = radarState.detailsCache[b.key] ? parseRocDeadlineStatus(radarState.detailsCache[b.key].deadline).targetMs : null;
+          if (da !== null && db !== null && da !== db) return da - db;
+          if (da !== null && db === null) return -1;
+          if (da === null && db !== null) return 1;
+          return String(b.date || "").localeCompare(String(a.date || ""));
+        });
+      } else {
+        baseMatched.sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+      }
 
       const cityCounts = { "ALL": baseMatched.length, "其他／中央機關": 0 };
       ALL_CITIES.forEach(c => { cityCounts[c] = 0; });
@@ -3722,6 +3967,7 @@ files.download(out_file)`;
       document.getElementById("radarEndDateInput").value = todayDash;
 
       document.getElementById("radarBtnFetchRange").addEventListener("click", () => {
+        setRadarPresetStyle("range");
         const sVal = document.getElementById("radarStartDateInput").value;
         const eVal = document.getElementById("radarEndDateInput").value || sVal;
         if (!sVal) { showToast("請先選擇開始與結束日期"); return; }
@@ -3729,6 +3975,7 @@ files.download(out_file)`;
         if (list.length) loadRadarDates(list);
       });
       document.getElementById("radarBtnFetch3Days").addEventListener("click", () => {
+        setRadarPresetStyle("3d");
         const baseVal = document.getElementById("radarEndDateInput").value || formatYmdToDash(state.latestDateStr) || todayDash;
         const to = new Date(baseVal), from = new Date(to);
         from.setDate(to.getDate() - 2);
@@ -3737,12 +3984,23 @@ files.download(out_file)`;
         loadRadarDates(buildDateRangeYmd(from.toISOString().slice(0, 10), to.toISOString().slice(0, 10)));
       });
       document.getElementById("radarBtnFetch7Days").addEventListener("click", () => {
+        setRadarPresetStyle("7d");
         const baseVal = document.getElementById("radarEndDateInput").value || formatYmdToDash(state.latestDateStr) || todayDash;
         const to = new Date(baseVal), from = new Date(to);
         from.setDate(to.getDate() - 6);
         document.getElementById("radarStartDateInput").value = from.toISOString().slice(0, 10);
         document.getElementById("radarEndDateInput").value = to.toISOString().slice(0, 10);
         loadRadarDates(buildDateRangeYmd(from.toISOString().slice(0, 10), to.toISOString().slice(0, 10)));
+      });
+      document.getElementById("radarBtnOpenPeriod").addEventListener("click", loadRadarOpenPeriod);
+      document.getElementById("radarDeadlineStart").addEventListener("change", e => {
+        radarState.deadlineStart = e.target.value; radarState.currentPage = 1; applyRadarFiltersAndRender();
+      });
+      document.getElementById("radarDeadlineEnd").addEventListener("change", e => {
+        radarState.deadlineEnd = e.target.value; radarState.currentPage = 1; applyRadarFiltersAndRender();
+      });
+      document.getElementById("radarSortSelect").addEventListener("change", e => {
+        radarState.sortMode = e.target.value; radarState.currentPage = 1; applyRadarFiltersAndRender();
       });
       document.getElementById("radarBtnBatchDetails").addEventListener("click", batchLoadRadarPageDetails);
       document.getElementById("radarBtnExportCsv").addEventListener("click", exportRadarCsv);
@@ -3808,6 +4066,8 @@ files.download(out_file)`;
       return tags;
     }
 
+    const liveUnitHistoryChecked = new Set();
+
     function gatherHistoricalAgencyAwards(item) {
       const targetUnitNorm = normZh(item.unitName);
       const targetGroup = classifyProcurementGroup(item);
@@ -3816,11 +4076,25 @@ files.download(out_file)`;
       const addRec = (rec) => {
         if (!rec) return;
         const parsed = rec.brief ? parseRecordToAward(rec) : (rec.key && rec.title ? rec : null);
-        if (!parsed) return;
-        const uk = `${parsed.date}_${parsed.key}`;
-        if (!poolMap.has(uk)) {
-          parsed.procGroup = parsed.procGroup || classifyProcurementGroup(parsed);
-          poolMap.set(uk, parsed);
+        if (!parsed || !parsed.key) return;
+        parsed.procGroup = parsed.procGroup || classifyProcurementGroup(parsed);
+        const existing = poolMap.get(parsed.key);
+        if (!existing) {
+          poolMap.set(parsed.key, parsed);
+        } else {
+          // Deduplicate by unitId__jobNumber (keep latest 更正決標公告, merge amount/companies)
+          const isNewer = String(parsed.date || "") > String(existing.date || "") ||
+            (String(parsed.date || "") === String(existing.date || "") && String(parsed.type || "").includes("更正"));
+          if (isNewer) {
+            poolMap.set(parsed.key, {
+              ...parsed,
+              awardAmount: Number(parsed.awardAmount || existing.awardAmount || 0),
+              budgetAmount: Number(parsed.budgetAmount || existing.budgetAmount || 0),
+              companies: (parsed.companies && parsed.companies.length >= (existing.companies || []).length) ? parsed.companies : existing.companies
+            });
+          } else if (!existing.awardAmount && parsed.awardAmount) {
+            existing.awardAmount = parsed.awardAmount;
+          }
         }
       };
 
@@ -3862,8 +4136,8 @@ files.download(out_file)`;
 
       primarySet.forEach(r => {
         const d = state.detailsCache[r.key] || radarState.detailsCache[r.key] || {};
-        const amt = parseMoneyToNumber(d.amount);
-        const bud = parseMoneyToNumber(d.budget);
+        const amt = parseMoneyToNumber(d.amount) || Number(r.awardAmount || 0);
+        const bud = parseMoneyToNumber(d.budget) || Number(r.budgetAmount || 0);
         if (amt > 0) amounts.push(amt);
         if (amt > 0 && bud > 0) {
           const ratio = (amt / bud) * 100;
@@ -3873,16 +4147,26 @@ files.download(out_file)`;
         if (bc > 0) bidderCounts.push(bc);
 
         const dWinners = Array.isArray(d.winnerNames) ? d.winnerNames : [];
-        (r.companies || []).forEach(c => {
+        const compsInRec = r.companies || [];
+        const winFlags = compsInRec.map(c =>
+          c.isWinner || dWinners.some(w => w.includes(c.name) || c.name.includes(w)) || (!c.hasKeyInfo && dWinners.length === 0 && compsInRec.length === 1)
+        );
+        const winnersInRec = winFlags.filter(Boolean).length;
+        const isMultiWinner = winnersInRec > 1;
+        const isSingleVendor = compsInRec.length <= 1;
+
+        compsInRec.forEach((c, idx) => {
           if (!compMap[c.name]) {
-            compMap[c.name] = { name: c.name, taxId: c.taxId || "", wins: 0, bids: 0, totalAmt: 0, amtWins: 0, recentTitles: [] };
+            compMap[c.name] = { name: c.name, taxId: c.taxId || "", wins: 0, bids: 0, totalAmt: 0, amtWins: 0, multiWinnerWins: 0, singleVendorWins: 0, recentTitles: [] };
           }
           const entry = compMap[c.name];
           if (!entry.taxId && c.taxId) entry.taxId = c.taxId;
           entry.bids++;
-          const won = c.isWinner || dWinners.some(w => w.includes(c.name) || c.name.includes(w)) || (!c.hasKeyInfo && dWinners.length === 0 && r.companies.length === 1);
+          const won = winFlags[idx];
           if (won) {
             entry.wins++;
+            if (isMultiWinner) entry.multiWinnerWins++;
+            if (isSingleVendor) entry.singleVendorWins++;
             if (amt > 0) {
               entry.totalAmt += amt;
               entry.amtWins++;
@@ -3905,7 +4189,7 @@ files.download(out_file)`;
       const competitors = Object.values(compMap)
         .map(c => ({
           ...c,
-          winRate: c.bids > 0 ? Math.round((c.wins / c.bids) * 100) : 0,
+          winRate: c.bids > 0 ? Number(((c.wins / c.bids) * 100).toFixed(1)) : 0,
           avgWinAmt: c.amtWins > 0 ? Math.round(c.totalAmt / c.amtWins) : 0
         }))
         .sort((a, b) => (b.wins - a.wins) || (b.totalAmt - a.totalAmt) || (b.bids - a.bids));
@@ -3928,13 +4212,13 @@ files.download(out_file)`;
       };
     }
 
-    async function fetchLiveAgencyHistoryForReport(item) {
+    async function fetchLiveAgencyHistoryForReport(item, silent = false) {
       if (!item || !item.unitId) {
-        showToast("此標案缺少機關代碼，改用 Google 搜尋補查");
-        return;
+        if (!silent) showToast("此標案缺少機關代碼，改用 Google 搜尋補查");
+        return false;
       }
       const btn = document.getElementById("btnReportFetchAgency");
-      if (btn) { btn.disabled = true; btn.textContent = "向採購網補查中..."; }
+      if (btn && !silent) { btn.disabled = true; btn.textContent = "向採購網補查中..."; }
       try {
         const data = await fetchJsonWithTimeout(`${API_BASE}/listbyunit?unit_id=${encodeURIComponent(item.unitId)}`, 15000);
         const recs = Array.isArray(data.records) ? data.records : [];
@@ -3944,6 +4228,14 @@ files.download(out_file)`;
           if (String(rec.date || "") < cutoff) continue;
           const p = parseRecordToAward(rec);
           if (!p) continue;
+          if (p.awardAmount > 0 || p.budgetAmount > 0) {
+            const prevDet = state.detailsCache[p.key] || {};
+            state.detailsCache[p.key] = {
+              ...prevDet,
+              amount: prevDet.amount || (p.awardAmount > 0 ? String(p.awardAmount) : ""),
+              budget: prevDet.budget || (p.budgetAmount > 0 ? String(p.budgetAmount) : "")
+            };
+          }
           p.procGroup = classifyProcurementGroup(p);
           added.push(p);
         }
@@ -3953,21 +4245,24 @@ files.download(out_file)`;
           // Fetch details for up to 8 newest agency awards that lack amounts
           let fetched = 0;
           for (const a of added.slice(0, 8)) {
-            if (!state.detailsCache[a.key]) {
+            if (!state.detailsCache[a.key] || !state.detailsCache[a.key].amount) {
               await fetchTenderDetail(a, null);
               fetched++;
               await sleep(650);
             }
           }
-          showToast(`已補查「${item.unitName}」近 2 年 ${added.length} 筆決標案（補讀 ${fetched} 筆金額）`);
+          if (!silent) showToast(`已補查「${item.unitName}」近 2 年 ${added.length} 筆決標案（補讀 ${fetched} 筆金額）`);
           await openTenderBigDataReport(item);
+          return true;
         } else {
-          showToast(`採購網近 2 年查無「${item.unitName}」更多決標案，建議用下方 Google 搜尋補查`);
+          if (!silent) showToast(`採購網近 2 年查無「${item.unitName}」更多決標案，建議用下方 Google 搜尋補查`);
           if (btn) { btn.disabled = false; btn.textContent = "即時補查此單位歷年紀錄"; }
+          return false;
         }
       } catch (err) {
-        showToast(`補查失敗（${err.message}），建議點擊下方 Google 搜尋按鈕`);
+        if (!silent) showToast(`補查失敗（${err.message}），建議點擊下方 Google 搜尋按鈕`);
         if (btn) { btn.disabled = false; btn.textContent = "即時補查此單位歷年紀錄"; }
+        return false;
       }
     }
 
@@ -4258,7 +4553,12 @@ files.download(out_file)`;
         : "";
 
       const compRowsHtml = hist.competitors.length > 0
-        ? hist.competitors.slice(0, 10).map((c, idx) => `
+        ? hist.competitors.slice(0, 10).map((c, idx) => {
+            const tags = [];
+            if (c.bids < 3) tags.push(`<span class="px-1 py-0.5 text-[9px] rounded bg-slate-100 text-slate-500">樣本&lt;3</span>`);
+            if (c.multiWinnerWins > 0) tags.push(`<span class="px-1 py-0.5 text-[9px] rounded bg-amber-50 text-amber-700 border border-amber-200">含複數決標</span>`);
+            if (c.singleVendorWins > 0 && c.singleVendorWins === c.bids) tags.push(`<span class="px-1 py-0.5 text-[9px] rounded bg-slate-100 text-slate-500">單家/議價</span>`);
+            return `
             <tr class="hover:bg-slate-50">
               <td class="py-2 px-2.5 font-mono text-slate-500">#${idx + 1}</td>
               <td class="py-2 px-2.5">
@@ -4267,11 +4567,15 @@ files.download(out_file)`;
               </td>
               <td class="py-2 px-2.5 text-right font-bold text-amber-700">${c.wins} 次</td>
               <td class="py-2 px-2.5 text-right text-slate-600">${c.bids} 次</td>
-              <td class="py-2 px-2.5 text-right font-semibold text-sky-700">${c.winRate}%</td>
+              <td class="py-2 px-2.5 text-right">
+                <div class="font-semibold text-sky-700">${c.winRate}%</div>
+                ${tags.length ? `<div class="flex justify-end flex-wrap gap-0.5 mt-0.5">${tags.join("")}</div>` : ""}
+              </td>
               <td class="py-2 px-2.5 text-right font-bold text-emerald-700">${formatMoneyShort(c.avgWinAmt)}</td>
               <td class="py-2 px-2.5 text-right text-slate-600">${formatMoneyShort(c.totalAmt)}</td>
             </tr>
-          `).join("")
+          `;
+          }).join("")
         : `<tr><td colspan="7" class="py-6 text-center text-slate-400 text-xs">雲端資料庫目前尚未收錄此機關歷年得標廠商，請點右上方「即時補查此單位歷年紀錄」或使用下方 Google 搜尋補查。</td></tr>`;
 
       bodyEl.innerHTML = `
@@ -4355,6 +4659,10 @@ files.download(out_file)`;
 
           ${hist.competitors.length > 0 ? `<div class="h-44 relative bg-slate-50/70 rounded-lg p-2 border border-slate-100"><canvas id="reportCompetitorChart"></canvas></div>` : ""}
 
+          <div class="text-[11px] text-slate-500 bg-slate-50 px-3 py-1.5 rounded-lg border border-slate-100">
+            📐 <strong>得標率公式</strong>＝ (得標次數 ÷ 投標次數) × 100%（已合併同案更正決標公告）。若出現 100% 且標註「樣本&lt;3」或「含複數決標／單家議價」，建議點擊右上方「即時補查此單位歷年紀錄」補齊完整 2 年未得標投標紀錄。
+          </div>
+
           <div class="overflow-x-auto border border-slate-200 rounded-lg">
             <table class="w-full text-left border-collapse text-xs min-w-[600px]">
               <thead class="bg-slate-100 text-slate-600 border-b border-slate-200">
@@ -4437,6 +4745,12 @@ files.download(out_file)`;
       document.getElementById("btnCopyReportMd").addEventListener("click", copyReportMarkdown);
       document.getElementById("btnExportProposalBridge").addEventListener("click", exportProposalBridgeJson);
       document.getElementById("btnOneClickBuildProposal").addEventListener("click", triggerOneClickBuildProposal);
+
+      // Politely auto-sync full unit history once per unitId if sample size is limited (<20)
+      if (item.unitId && !liveUnitHistoryChecked.has(item.unitId) && hist.sameAgencyCount < 20) {
+        liveUnitHistoryChecked.add(item.unitId);
+        fetchLiveAgencyHistoryForReport(item, true).catch(() => {});
+      }
 
       // Async probe local bridge server without blocking modal render
       checkLocalBridgeHealth().then(health => {

@@ -281,8 +281,11 @@
       <!-- Track Tabs -->
       <div class="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
         <span class="text-xs font-bold text-slate-500 mr-1">篩選賽道：</span>
-        <button type="button" data-track="ALL" class="radar-track-btn px-3 py-1.5 text-xs font-semibold rounded-lg border transition bg-slate-900 text-white border-slate-900">
-          全部工程相關勞務標
+        <button type="button" data-track="ALL_SERVICE" class="radar-track-btn px-3 py-1.5 text-xs font-semibold rounded-lg border transition bg-slate-900 text-white border-slate-900">
+          📋 全部勞務類（採購網全量）
+        </button>
+        <button type="button" data-track="ENG_SERVICE" class="radar-track-btn px-3 py-1.5 text-xs font-semibold rounded-lg border transition bg-white text-slate-700 border-slate-200 hover:bg-slate-50">
+          🏗️ 工程相關勞務標
         </button>
         <button type="button" data-track="HYDRO_PLAN" class="radar-track-btn px-3 py-1.5 text-xs font-semibold rounded-lg border transition bg-white text-slate-700 border-slate-200 hover:bg-sky-50">
           🌊 出流管制／水保／排水／測量
@@ -787,8 +790,19 @@
       return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`;
     }
 
-    function detectCity(unitName, title) {
-      const combined = `${unitName || ""} ${title || ""}`.replace(/台/g, "臺");
+    function detectCity(unitName, title, deptName = "", location = "") {
+      const locNorm = String(location || "").replace(/台/g, "臺");
+      if (locNorm) {
+        for (const city of ALL_CITIES) {
+          if (locNorm.includes(city)) return city;
+        }
+        for (const [city, aliases] of Object.entries(CITY_ALIASES)) {
+          for (const alias of aliases) {
+            if (locNorm.includes(alias.replace(/台/g, "臺"))) return city;
+          }
+        }
+      }
+      const combined = `${unitName || ""} ${deptName || ""} ${title || ""}`.replace(/台/g, "臺");
       // Direct match first
       for (const city of ALL_CITIES) {
         if (combined.includes(city)) return city;
@@ -2886,6 +2900,7 @@ files.download(out_file)`;
           state.rawRecords = allRaw;
           if (Array.isArray(json.open_tenders) && json.open_tenders.length > 0) {
             radarState.cloudOpenTenders = json.open_tenders;
+            radarState.cloudOpenDates = Array.isArray(json.open_dates) ? json.open_dates : [];
           }
           const latestYmd = json.latest_date || (json.dates && json.dates[0]) || "";
           if (latestYmd) {
@@ -2918,11 +2933,17 @@ files.download(out_file)`;
             : `雲端同步：${formatYmdToDash(latestYmd)}`;
           document.getElementById("kpiTotalRaw").textContent = `雲端公告總計 ${allRaw.length.toLocaleString()} 筆`;
 
-          syncRawRecordsToRadar(allRaw, datesArr);
+          if (radarState.cloudOpenTenders.length > 0) {
+            syncRawRecordsToRadar(radarState.cloudOpenTenders, radarState.cloudOpenDates || datesArr);
+            document.getElementById("radarKpiQueryRange").textContent = "等標期內（雲端全量已同步）";
+            setRadarPresetStyle("spdt");
+          } else {
+            syncRawRecordsToRadar(allRaw, datesArr);
+          }
           hideBanner();
           setApiStatus("ok", `雲端同步｜${formatYmdToDash(latestYmd)}`);
           applyFiltersAndRender();
-          showToast(`已從雲端資料庫載入近 ${datesArr.length || 1} 日共 ${allRaw.length} 筆公告`);
+          showToast(`已從雲端資料庫載入近 ${datesArr.length || 1} 日公告（等標期全量 ${radarState.cloudOpenTenders.length.toLocaleString()} 筆）`);
           return true;
         } catch (_) {}
       }
@@ -3309,9 +3330,10 @@ files.download(out_file)`;
       parsedTenders: [],
       filteredTenders: [],
       cloudOpenTenders: [],
+      cloudOpenDates: [],
       selectedCity: "ALL",
-      selectedTrack: "ALL",
-      presetMode: "3d",
+      selectedTrack: "ALL_SERVICE",
+      presetMode: "spdt",
       deadlineStart: "",
       deadlineEnd: "",
       sortMode: "announce_desc",
@@ -3323,6 +3345,33 @@ files.download(out_file)`;
       isDemoMode: false
     };
 
+    async function preloadCloudOpenTenders() {
+      if (radarState.cloudOpenTenders.length > 0) return true;
+      for (const baseUrl of CLOUD_DAILY_URLS) {
+        if (baseUrl.startsWith("./") && location.protocol === "file:") continue;
+        try {
+          const bust = new Date().toISOString().slice(0, 13);
+          const res = await fetch(`${baseUrl}?v=${bust}`, { cache: "no-cache" });
+          if (!res.ok) continue;
+          const json = await res.json();
+          if (json.details && typeof json.details === "object") {
+            for (const [k, d] of Object.entries(json.details)) {
+              if (d && typeof d === "object") {
+                state.detailsCache[k] = d;
+                radarState.detailsCache[k] = d;
+              }
+            }
+          }
+          if (Array.isArray(json.open_tenders) && json.open_tenders.length > 0) {
+            radarState.cloudOpenTenders = json.open_tenders;
+            radarState.cloudOpenDates = Array.isArray(json.open_dates) ? json.open_dates : [];
+            return true;
+          }
+        } catch (_) {}
+      }
+      return false;
+    }
+
     function classifyServiceTender(rec) {
       const brief = rec.brief || {};
       const type = String(brief.type || "");
@@ -3332,19 +3381,22 @@ files.download(out_file)`;
       const cat = String(brief.category || "");
       const title = String(brief.title || "");
       if (cat.includes("財物") || cat.includes("工程")) return null;
-      if (/(醫療|藥品|保全|清潔|午餐|食材|服裝|印刷|影印|車輛租賃|保險)/.test(title)) return null;
-      if (/(災修工程|清淤工程|維護工程|整建工程|新建工程|改善工程|修繕工程)/.test(title) && !/(設計|監造|規劃|技術服務|委託專業|勞務|計畫書|測量|測繪|調查|顧問|審查)/.test(title)) {
-        return null;
-      }
 
-      const isHydroPlan = /(出流管制|水土保持|水保|排水|滯洪|水利|河川|區域排水|雨水下水道|箱涵|測繪|測量|地形測|防災|調適計畫)/.test(title);
-      const isDesignSup = /(設計監造|委託設計|委託監造|設計暨監造|規劃設計|測設監造|技術服務)/.test(title) || cat.includes("8671") || cat.includes("8672") || cat.includes("867");
-      const isHengdianDirect = !isDesignSup && (
+      const isServiceCategory = cat.includes("勞務");
+      const isExcludedNonEng =
+        /(醫療|藥品|保全|清潔|午餐|食材|服裝|印刷|影印|車輛租賃|保險)/.test(title) ||
+        (/(災修工程|清淤工程|維護工程|整建工程|新建工程|改善工程|修繕工程)/.test(title) && !/(設計|監造|規劃|技術服務|委託專業|勞務|計畫書|測量|測繪|調查|顧問|審查)/.test(title));
+
+      const isHydroPlan = !isExcludedNonEng && /(出流管制|水土保持|水保|排水|滯洪|水利|河川|區域排水|雨水下水道|箱涵|測繪|測量|地形測|防災|調適計畫)/.test(title);
+      const isDesignSup = !isExcludedNonEng && (/(設計監造|委託設計|委託監造|設計暨監造|規劃設計|測設監造|技術服務)/.test(title) || cat.includes("8671") || cat.includes("8672") || cat.includes("867"));
+      const isHengdianDirect = !isExcludedNonEng && !isDesignSup && (
         /(出流管制|水土保持|水保|排水|查核|輔導|顧問|管理顧問|教育訓練|講習|施工計畫|品質計畫|巡查|資料建置|資訊系統|軟體|AI|調查)/.test(title) ||
         cat.includes("865") || cat.includes("866") || cat.includes("84") || cat.includes("911")
       );
-      if (!isHydroPlan && !isDesignSup && !isHengdianDirect) return null;
-      return { isHydroPlan, isDesignSup, isHengdianDirect, category: cat || "未分類" };
+      const isEngineeringService = Boolean(isHydroPlan || isDesignSup || isHengdianDirect);
+
+      if (!isServiceCategory && !isEngineeringService) return null;
+      return { isHydroPlan, isDesignSup, isHengdianDirect, isEngineeringService, category: cat || "未分類" };
     }
 
     function parseRecordToRadarTender(rec) {
@@ -3352,12 +3404,16 @@ files.download(out_file)`;
       if (!cls) return null;
       const brief = rec.brief || {};
       const unitName = String(rec.unit_name || "");
+      const deptName = String(rec.dept_name || "");
       const title = String(brief.title || "");
+      const key = `${rec.unit_id || ""}__${rec.job_number || ""}`;
+      const detLoc = (radarState.detailsCache[key] && radarState.detailsCache[key].location) || "";
       return {
-        key: `${rec.unit_id || ""}__${rec.job_number || ""}`,
+        key,
         date: String(rec.date || ""),
         unitId: String(rec.unit_id || ""),
         unitName,
+        deptName,
         jobNumber: String(rec.job_number || ""),
         title,
         type: String(brief.type || ""),
@@ -3365,7 +3421,8 @@ files.download(out_file)`;
         isHydroPlan: cls.isHydroPlan,
         isDesignSup: cls.isDesignSup,
         isHengdianDirect: cls.isHengdianDirect,
-        city: detectCity(unitName, title)
+        isEngineeringService: cls.isEngineeringService,
+        city: detectCity(unitName, title, deptName, detLoc)
       };
     }
 
@@ -3397,7 +3454,26 @@ files.download(out_file)`;
       }
     }
 
-    function ensureRadarPopulated() {
+    async function ensureRadarPopulated() {
+      await preloadCloudOpenTenders();
+      if (radarState.cloudOpenTenders.length > 0 && radarState.presetMode === "spdt") {
+        const poolMap = new Map();
+        const addList = (arr) => {
+          (arr || []).forEach(rec => {
+            if (!rec || !rec.brief) return;
+            const k = `${rec.unit_id || ""}__${rec.job_number || ""}`;
+            const prev = poolMap.get(k);
+            if (!prev || String(rec.date || "") >= String(prev.date || "")) poolMap.set(k, rec);
+          });
+        };
+        addList(radarState.cloudOpenTenders);
+        addList(state.rawRecords);
+        syncRawRecordsToRadar(Array.from(poolMap.values()), radarState.cloudOpenDates || []);
+        document.getElementById("radarKpiQueryRange").textContent = "等標期內（雲端全量已同步）";
+        setRadarPresetStyle("spdt");
+        applyRadarFiltersAndRender();
+        return;
+      }
       if (radarState.parsedTenders.length === 0 && state.rawRecords.length > 0) {
         syncRawRecordsToRadar(state.rawRecords, state.latestDateStr ? [state.latestDateStr] : []);
       } else if (radarState.parsedTenders.length === 0 && !radarState.isDemoMode) {
@@ -3530,10 +3606,11 @@ files.download(out_file)`;
       };
 
       // Seed immediately with already-loaded records & cloud open_tenders
+      await preloadCloudOpenTenders();
       addRawList(state.rawRecords);
       addRawList(radarState.cloudOpenTenders);
       syncRawRecordsToRadar(Array.from(poolMap.values()), []);
-      document.getElementById("radarKpiQueryRange").textContent = "等標期內（尚未截標案件）";
+      document.getElementById("radarKpiQueryRange").textContent = "等標期內（雲端全量已同步）";
 
       // Live search across core service keywords (past 45 days) + recent uncached dates
       const spdtKeywords = ["出流管制", "水土保持", "委託設計監造", "排水", "水利", "測量", "顧問"];
@@ -3624,6 +3701,7 @@ files.download(out_file)`;
       const dlEndMs = radarState.deadlineEnd ? new Date(radarState.deadlineEnd + "T23:59:59").getTime() : null;
 
       const baseMatched = radarState.parsedTenders.filter(item => {
+        if (radarState.selectedTrack === "ENG_SERVICE" && !item.isEngineeringService) return false;
         if (radarState.selectedTrack === "HYDRO_PLAN" && !item.isHydroPlan) return false;
         if (radarState.selectedTrack === "DESIGN_SUPERVISION" && !item.isDesignSup) return false;
         if (radarState.selectedTrack === "HENGDIAN_DIRECT" && !item.isHengdianDirect) return false;
@@ -3818,7 +3896,12 @@ files.download(out_file)`;
         if (!unitContact && k.includes("機關資料:聯絡人")) unitContact = val;
         if (!unitPhone && k.includes("機關資料:聯絡電話")) unitPhone = val;
       }
-      return { budget, deadline, method, awardRule, deposit, period, qual, unitContact, unitPhone, pccUrl };
+      let location = "";
+      for (const [k, v] of Object.entries(detailObj)) {
+        const val = String(v || "").trim();
+        if (val && k.includes("履約地點")) { location = val; break; }
+      }
+      return { budget, deadline, method, awardRule, deposit, period, qual, unitContact, unitPhone, location, pccUrl };
     }
 
     async function fetchRadarTenderDetail(item, btnEl) {
@@ -3833,6 +3916,9 @@ files.download(out_file)`;
           const parsed = extractRadarDetailFields(tenderRec ? tenderRec.detail : {});
           if (tenderRec && tenderRec.url && !parsed.pccUrl) parsed.pccUrl = tenderRec.url;
           radarState.detailsCache[item.key] = parsed;
+          if (parsed.location) {
+            item.city = detectCity(item.unitName, item.title, item.deptName || "", parsed.location);
+          }
           renderRadarTable();
           return parsed;
         } catch (_) {

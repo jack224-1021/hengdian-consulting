@@ -22,7 +22,9 @@ import urllib.parse
 import urllib.request
 
 API_BASE = "https://pcc-api.openfun.app/api"
-DEFAULT_REPO_DIR = r"G:\我的雲端硬碟\antigravity\hengdian-website"
+DEFAULT_REPO_DIR = os.path.dirname(os.path.abspath(__file__))
+GDRIVE_DATA_FOLDER_ID = "1N9EtLib2aYWkr4x7F5ziBa1YwyetT2xg"
+GDRIVE_DAILY_FILE_ID = ""  # 若已有雲端 file_id 可直接原位更新；留空則由 gdrive CLI 自動查詢/上傳
 DEFAULT_KEYWORDS = [
     "出流管制",
     "水土保持",
@@ -275,22 +277,56 @@ def save_2yr_payload(out_file: str, records_map: dict, details_map: dict) -> tup
     return sorted_records, cleaned_details
 
 
+def compact_open_record(rec: dict) -> dict:
+    """精簡等標期內公告欄位，保留 radar.html 所需資訊以大幅縮減 pcc_daily.json 體積。"""
+    brief = rec.get("brief") or {}
+    out = {
+        "date": rec.get("date", ""),
+        "unit_id": rec.get("unit_id", ""),
+        "unit_name": rec.get("unit_name", ""),
+        "dept_name": rec.get("dept_name", ""),
+        "job_number": rec.get("job_number", ""),
+        "budget_amount": rec.get("budget_amount"),
+        "source_url": rec.get("source_url", ""),
+        "brief": {
+            "type": brief.get("type", ""),
+            "title": brief.get("title", ""),
+            "category": brief.get("category", ""),
+        },
+    }
+    if rec.get("url"):
+        out["url"] = rec["url"]
+    return out
+
+
+def is_open_tender_type(btype: str) -> bool:
+    return (
+        ("招標" in btype or "公開取得" in btype or "公開徵求" in btype or "公開閱覽" in btype)
+        and "決標" not in btype
+        and "無法決標" not in btype
+        and "拒絕往來" not in btype
+    )
+
+
 def save_daily_payload(
     daily_file: str,
     daily_dates: list,
     daily_records: list,
     daily_details: dict,
     open_tenders: list | None = None,
+    open_dates: list | None = None,
 ) -> None:
     if not daily_records and not open_tenders:
         return
     sorted_dates = sorted({str(d) for d in daily_dates if d}, reverse=True)
+    sorted_open_dates = sorted({str(d) for d in (open_dates or []) if d}, reverse=True)
     sorted_recs = sorted(daily_records, key=lambda x: str(x.get("date", "")), reverse=True)
     sorted_open = sorted(open_tenders or [], key=lambda x: str(x.get("date", "")), reverse=True)
     daily_payload = {
         "generated_at": datetime.datetime.now().isoformat(),
-        "latest_date": sorted_dates[0] if sorted_dates else "",
+        "latest_date": sorted_dates[0] if sorted_dates else (sorted_open_dates[0] if sorted_open_dates else ""),
         "dates": sorted_dates,
+        "open_dates": sorted_open_dates,
         "record_count": len(sorted_recs),
         "open_tender_count": len(sorted_open),
         "records": sorted_recs,
@@ -299,6 +335,17 @@ def save_daily_payload(
     }
     with open(daily_file, "w", encoding="utf-8") as f:
         json.dump(daily_payload, f, ensure_ascii=False, separators=(",", ":"))
+
+
+def save_open_cache(cache_file: str, fetched_dates: set[str], open_map: dict, closed_map: dict) -> None:
+    payload = {
+        "updated_at": datetime.datetime.now().isoformat(),
+        "fetched_dates": sorted(fetched_dates, reverse=True),
+        "open_tenders": open_map,
+        "closed_dates": closed_map,
+    }
+    with open(cache_file, "w", encoding="utf-8") as f:
+        json.dump(payload, f, ensure_ascii=False, separators=(",", ":"))
 
 
 def extract_radar_detail(target_rec: dict) -> dict:
@@ -320,9 +367,40 @@ def extract_radar_detail(target_rec: dict) -> dict:
             parsed["period"] = rv_s
         if not parsed.get("qual") and "廠商資格摘要" in rk:
             parsed["qual"] = rv_s
+        if not parsed.get("location") and "履約地點" in rk:
+            parsed["location"] = rv_s
     if target_rec.get("url") and not parsed.get("pccUrl"):
         parsed["pccUrl"] = target_rec["url"]
     return parsed
+
+
+def sync_daily_to_gdrive(daily_file: str) -> None:
+    """若本機已安裝並登入 gdrive CLI，自動將 pcc_daily.json 同步至 Google Drive data/ 資料夾。"""
+    import shutil
+    gdrive_bin = shutil.which("gdrive")
+    if not gdrive_bin:
+        print("[Google Drive] 未偵測到 gdrive CLI，略過雲端硬碟上傳。")
+        return
+    try:
+        ls_res = subprocess.run(
+            [gdrive_bin, "readonly", "ls", GDRIVE_DATA_FOLDER_ID, "--max", "50"],
+            capture_output=True, text=True, encoding="utf-8", errors="ignore"
+        )
+        target_id = ""
+        for line in ls_res.stdout.splitlines():
+            if "pcc_daily.json" in line:
+                parts = line.split()
+                if parts:
+                    target_id = parts[0]
+                    break
+        if target_id:
+            subprocess.run([gdrive_bin, "mutate", "update", target_id, daily_file], check=True)
+            print(f"[Google Drive] 已原位更新 pcc_daily.json (ID: {target_id})")
+        else:
+            subprocess.run([gdrive_bin, "mutate", "upload", daily_file, "--parent", GDRIVE_DATA_FOLDER_ID], check=True)
+            print("[Google Drive] 已上傳新檔 pcc_daily.json 至 data/ 資料夾")
+    except Exception as e:
+        print(f"[Google Drive] 同步 pcc_daily.json 失敗（不影響 GitHub 推送）：{e}")
 
 
 def main():
@@ -334,9 +412,10 @@ def main():
     parser.add_argument("--max-daily-details", type=int, default=25, help="本次最多補抓幾筆每日公告詳情（優先抓取 Tab 2 招標中重點案）")
     parser.add_argument("--token", default="", help="選填 OpenFun API Token（亦可設 OPENFUN_API_TOKEN 或 .openfun_token）")
     parser.add_argument("--force-daily", action="store_true", help="忽略已快取日期，強制重抓近 3 個工作日清單")
-    parser.add_argument("--open-period-days", type=int, default=30, help="同步等標期內（未截標）公告之回溯天數")
-    parser.add_argument("--no-push", action="store_true", help="只存檔到 Google Drive 資料夾，不執行 git push")
-    parser.add_argument("--daily-only", action="store_true", help="只抓最新 3 日全量公告 pcc_daily.json（最省請求、不易觸發 429）")
+    parser.add_argument("--open-period-days", type=int, default=35, help="同步等標期內（未截標）公告之回溯天數（預設 35 日）")
+    parser.add_argument("--no-push", action="store_true", help="只存檔到資料夾，不執行 git push")
+    parser.add_argument("--daily-only", action="store_true", help="只抓每日全量與近 35 日等標期內公告 pcc_daily.json")
+    parser.add_argument("--sync-gdrive", action="store_true", help="同步將 data/pcc_daily.json 上傳／原位更新至 Google Drive")
     args = parser.parse_args()
 
     token = load_api_token(args.repo, args.token)
@@ -459,12 +538,29 @@ def main():
     else:
         print(f"[Daily-Only] 略過改寫 {out_file}，直接進入每日公告同步。")
 
-    # 3. 抓取最新 3 個工作日的全量公告存進 data/pcc_daily.json（支援斷點續抓＋優先補抓 Tab 2 招標中工程勞務案）
+    # 3. 抓取最新 3 個工作日的全量公告 + 近 N 日（預設 35 日）全量等標期內公告存進 data/pcc_daily.json
     daily_file = os.path.join(data_dir, "pcc_daily.json")
+    open_cache_file = os.path.join(data_dir, "pcc_open_dates_cache.json")
     daily_rec_map = {}
     cached_dates = set()
     daily_details = {}
     prev_open_map = {}
+    open_fetched_dates = set()
+    closed_dates_map = {}
+
+    if os.path.exists(open_cache_file):
+        try:
+            with open(open_cache_file, "r", encoding="utf-8") as f:
+                oc = json.load(f)
+            open_fetched_dates = {str(d) for d in (oc.get("fetched_dates") or []) if d}
+            for dk, ot in (oc.get("open_tenders") or {}).items():
+                if isinstance(ot, dict) and ot.get("brief"):
+                    prev_open_map[dk] = ot
+            closed_dates_map = {str(k): str(v) for k, v in (oc.get("closed_dates") or {}).items()}
+            print(f"[載入等標期快取] 已快取 {len(open_fetched_dates)} 日，暫存 {len(prev_open_map)} 筆等標期內候選")
+        except Exception as e:
+            print(f"[警告] 讀取等標期快取失敗，將重新建立：{e}")
+
     if os.path.exists(daily_file):
         try:
             with open(daily_file, "r", encoding="utf-8") as f:
@@ -480,8 +576,8 @@ def main():
                     cached_dates.add(str(cd))
             for ot in old_daily.get("open_tenders", []) or []:
                 dk = f"{ot.get('unit_id', '')}__{ot.get('job_number', '')}"
-                if ot.get("brief") and not is_deadline_expired((old_daily.get("details", {}) or {}).get(dk, {}).get("deadline", "")):
-                    prev_open_map[dk] = ot
+                if ot.get("brief") and dk not in prev_open_map:
+                    prev_open_map[dk] = compact_open_record(ot)
             daily_details = old_daily.get("details", {}) or {}
             if daily_rec_map:
                 print(f"[載入每日快取] 現有 {len(cached_dates)} 日共 {len(daily_rec_map)} 筆公告、{len(daily_details)} 筆詳情、{len(prev_open_map)} 筆等標期內")
@@ -492,42 +588,66 @@ def main():
     yesterday_ymd = (datetime.date.today() - datetime.timedelta(days=1)).strftime("%Y%m%d")
     refresh_dates = {today_ymd, yesterday_ymd}
 
-    daily_dates = []
+    # 先抓取近 open_period_days（預設 35 日）全量公告（採增量快取：歷史日期已抓過直接跳過，僅抓缺漏日與今/昨日）
+    open_days = max(7, args.open_period_days)
+    spdt_cutoff = (datetime.date.today() - datetime.timedelta(days=open_days)).strftime("%Y%m%d")
+    open_map = {
+        dk: ot for dk, ot in prev_open_map.items()
+        if str(ot.get("date", "")) >= spdt_cutoff and not is_deadline_expired((daily_details.get(dk) or {}).get("deadline", ""))
+    }
+    closed_dates_map = {dk: d for dk, d in closed_dates_map.items() if d >= spdt_cutoff}
+    open_fetched_dates = {d for d in open_fetched_dates if d >= spdt_cutoff}
+
     list_429_aborted = False
-    print("[每日全量] 正在檢查最新 3 個工作日公告...")
-    for offset in range(0, 10):
-        if len(daily_dates) >= 3:
-            break
+    fetched_new_days = 0
+    print(f"[全量等標期同步] 掃描近 {open_days} 日每日全量公告（{spdt_cutoff} ~ {today_ymd}）...")
+    for offset in range(0, open_days + 1):
         d_str = (datetime.date.today() - datetime.timedelta(days=offset)).strftime("%Y%m%d")
-        has_cached_for_date = any(str(r.get("date", "")) == d_str for r in daily_rec_map.values())
-        if has_cached_for_date and (d_str not in refresh_dates) and not args.force_daily:
-            daily_dates.append(d_str)
-            print(f"  [續用快取] {d_str}")
+        if (d_str in open_fetched_dates) and (d_str not in refresh_dates) and not args.force_daily:
             continue
         try:
             d_data = fetch_json(f"{API_BASE}/listbydate?date={d_str}", timeout=20, token=token)
             recs = d_data.get("records", [])
-            if recs:
-                daily_dates.append(d_str)
+            open_fetched_dates.add(d_str)
+            fetched_new_days += 1
+            # 若屬於最近 10 日內，順便收進 daily_rec_map 供 Tab 1 取最新 3 個有資料的工作日
+            if offset <= 10 and recs:
                 for rec in recs:
                     uk = f"{rec.get('date', d_str)}_{rec.get('unit_id', '')}__{rec.get('job_number', '')}"
                     daily_rec_map[uk] = rec
-                print(f"  取得 {d_str}：{len(recs)} 筆")
+            open_cnt_day = 0
+            for rec in recs:
+                btype = str((rec.get("brief") or {}).get("type", ""))
+                dk = f"{rec.get('unit_id', '')}__{rec.get('job_number', '')}"
+                rec_date = str(rec.get("date", d_str))
+                if not dk or dk == "__":
+                    continue
+                if "決標" in btype or "無法決標" in btype or "拒絕往來" in btype:
+                    if dk not in closed_dates_map or closed_dates_map[dk] < rec_date:
+                        closed_dates_map[dk] = rec_date
+                elif is_open_tender_type(btype):
+                    if dk not in open_map or str(open_map[dk].get("date", "")) <= rec_date:
+                        open_map[dk] = compact_open_record(rec)
+                    open_cnt_day += 1
+            print(f"  取得 {d_str}：全量 {len(recs)} 筆（招標中 {open_cnt_day} 筆）", flush=True)
+            if fetched_new_days % 5 == 0:
+                save_open_cache(open_cache_file, open_fetched_dates, open_map, closed_dates_map)
         except RateLimitError as e:
-            print(f"  [429 保護] 無法取得 {d_str}（{e}），保留既有快取並終止列表抓取。")
+            print(f"  [429 保護] 無法取得 {d_str}（{e}），保存目前等標期快取並繼續後續步驟。")
             list_429_aborted = True
+            save_open_cache(open_cache_file, open_fetched_dates, open_map, closed_dates_map)
             break
         except Exception as e:
             print(f"  跳過 {d_str}：{e}")
-        time.sleep(1.5)
+        time.sleep(0.8)
 
-    # 只保留最新 3 個抓到資料的日期（若因 429 中斷且曾有有效快取，保留既有 dates）
+    save_open_cache(open_cache_file, open_fetched_dates, open_map, closed_dates_map)
+
+    # 確保有最新 3 個工作日的全量公告供 Tab 1（決標開發）使用
+    non_empty_dates = sorted({str(r.get("date", "")) for r in daily_rec_map.values() if r.get("date")}, reverse=True)
+    daily_dates = non_empty_dates[:3]
     if daily_dates:
-        keep_dates = set(daily_dates[:3])
-        daily_records = [r for r in daily_rec_map.values() if str(r.get("date", "")) in keep_dates]
-    elif list_429_aborted and daily_rec_map:
-        keep_dates = set(sorted(cached_dates, reverse=True)[:3])
-        daily_dates = sorted(keep_dates, reverse=True)
+        keep_dates = set(daily_dates)
         daily_records = [r for r in daily_rec_map.values() if str(r.get("date", "")) in keep_dates]
     else:
         daily_records = []
@@ -588,58 +708,35 @@ def main():
             pass
         time.sleep(1.0)
 
-    if daily_records or prev_open_map:
-        # 補抓近 N 日「等標期內（尚未截標）」核心領域招標公告（比照採購網 dateType=isSpdt）
-        spdt_cutoff = (datetime.date.today() - datetime.timedelta(days=max(7, args.open_period_days))).strftime("%Y%m%d")
-        open_map = dict(prev_open_map)
-        for rec in daily_records:
-            btype = str((rec.get("brief") or {}).get("type", ""))
-            if ("招標" in btype or "公開取得" in btype or "公開徵求" in btype or "公開閱覽" in btype) and "決標" not in btype and "無法決標" not in btype:
-                dk = f"{rec.get('unit_id', '')}__{rec.get('job_number', '')}"
-                det_dl = (daily_details.get(dk) or {}).get("deadline", "")
-                if not is_deadline_expired(det_dl):
-                    open_map[dk] = rec
-
-        if not list_429_aborted and not rate_limited_abort:
-            spdt_kws = ["出流管制", "水土保持", "委託設計監造", "排水", "水利"]
-            consec_429 = 0
-            for kw in spdt_kws:
-                if consec_429 >= 2:
-                    break
-                try:
-                    data = fetch_json(f"{API_BASE}/searchbytitle?query={urllib.parse.quote(kw)}&page=1", timeout=12, token=token)
-                    consec_429 = 0
-                    for rec in data.get("records", []):
-                        d = str(rec.get("date", ""))
-                        if d < spdt_cutoff:
-                            continue
-                        btype = str((rec.get("brief") or {}).get("type", ""))
-                        if "決標" in btype or "無法決標" in btype or "拒絕往來" in btype:
-                            continue
-                        if not ("招標" in btype or "公開取得" in btype or "公開徵求" in btype or "公開閱覽" in btype):
-                            continue
-                        dk = f"{rec.get('unit_id', '')}__{rec.get('job_number', '')}"
-                        if dk not in open_map or str(open_map[dk].get("date", "")) < d:
-                            open_map[dk] = rec
-                except RateLimitError:
-                    consec_429 += 1
-                except Exception:
-                    pass
-                time.sleep(1.0)
-
-        # 移除截止日期已過期的項目
-        open_tenders = [
-            rec for dk, rec in open_map.items()
-            if str(rec.get("date", "")) >= spdt_cutoff and not is_deadline_expired((daily_details.get(dk) or {}).get("deadline", ""))
-        ]
+    if daily_records or open_map:
+        # 剔除已有較新決標/無法決標公告、或截止日期已過期的項目
+        open_tenders = []
+        for dk, rec in open_map.items():
+            rec_date = str(rec.get("date", ""))
+            if rec_date < spdt_cutoff:
+                continue
+            if dk in closed_dates_map and closed_dates_map[dk] >= rec_date:
+                continue
+            if is_deadline_expired((daily_details.get(dk) or {}).get("deadline", "")):
+                continue
+            open_tenders.append(rec)
 
         # 清理不再使用的詳情鍵值（保留 daily_records 與 open_tenders 兩邊都有用到的）
         valid_daily_keys = {f"{r.get('unit_id', '')}__{r.get('job_number', '')}" for r in daily_records} | {
             f"{r.get('unit_id', '')}__{r.get('job_number', '')}" for r in open_tenders
         }
         daily_details = {k: v for k, v in daily_details.items() if k in valid_daily_keys}
-        save_daily_payload(daily_file, daily_dates, daily_records, daily_details, open_tenders=open_tenders)
-        print(f"[每日存檔] {daily_file}（{len(daily_dates)} 日共 {len(daily_records)} 筆｜等標期內 {len(open_tenders)} 筆｜含 {len(daily_details)} 筆詳情）")
+        save_daily_payload(
+            daily_file,
+            daily_dates,
+            daily_records,
+            daily_details,
+            open_tenders=open_tenders,
+            open_dates=sorted(open_fetched_dates),
+        )
+        print(f"[每日存檔] {daily_file}（近3日 {len(daily_records)} 筆｜等標期內全量 {len(open_tenders)} 筆｜含 {len(daily_details)} 筆詳情）")
+        if args.sync_gdrive:
+            sync_daily_to_gdrive(daily_file)
     else:
         print("[每日存檔] 本次未取得有效每日公告資料（請檢查限流或稍後重試）。")
 

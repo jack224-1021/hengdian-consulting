@@ -2301,11 +2301,13 @@ files.download(out_file)`;
 
       // 1. Check if we already know unit_id from loaded records across any tab
       const knownUnitIds = new Set();
-      [...state.rawRecords, ...analyticsState.rawAwards].forEach(r => {
-        const uName = r.unit_name || r.unitName || "";
-        const uId = r.unit_id || r.unitId || "";
-        if (uId && normZh(uName).includes(normKw)) knownUnitIds.add(uId);
-      });
+      for (const list of [state.rawRecords, analyticsState.rawAwards]) {
+        for (const r of list) {
+          const uName = r.unit_name || r.unitName || "";
+          const uId = r.unit_id || r.unitId || "";
+          if (uId && normZh(uName).includes(normKw)) knownUnitIds.add(uId);
+        }
+      }
 
       try {
         // Query by unit_id via /api/listbyunit if known
@@ -2423,6 +2425,17 @@ files.download(out_file)`;
       return Array.from(byKey.values());
     }
 
+    function getMinMax(arr) {
+      if (!arr || arr.length === 0) return { min: 0, max: 0 };
+      let min = arr[0], max = arr[0];
+      for (let i = 1; i < arr.length; i++) {
+        const v = arr[i];
+        if (v < min) min = v;
+        if (v > max) max = v;
+      }
+      return { min, max };
+    }
+
     function computeAndRenderAnalyticsStats(catItems) {
       const uniqueItems = deduplicateRecordsByTender(catItems);
       const amounts = [];
@@ -2455,8 +2468,7 @@ files.download(out_file)`;
         : 0;
       const avg = amounts.length > 0 ? amounts.reduce((s, x) => s + x, 0) / amounts.length : 0;
       const avgRatio = ratios.length > 0 ? ratios.reduce((s, x) => s + x, 0) / ratios.length : 0;
-      const minRatio = ratios.length > 0 ? Math.min(...ratios) : 0;
-      const maxRatio = ratios.length > 0 ? Math.max(...ratios) : 0;
+      const { min: minRatio, max: maxRatio } = getMinMax(ratios);
       const avgBidders = bidderCounts.length > 0 ? bidderCounts.reduce((s, x) => s + x, 0) / bidderCounts.length : 0;
 
       document.getElementById("akpiCount").textContent = `${uniqueItems.length.toLocaleString()} 件`;
@@ -2481,7 +2493,7 @@ files.download(out_file)`;
         { label: ">1億", min: 100000000, max: Infinity, count: 0 }
       ];
       catItems.forEach(item => {
-        const amt = parseMoneyToNumber((state.detailsCache[item.key] || {}).amount);
+        const amt = parseMoneyToNumber((state.detailsCache[item.key] || {}).amount) || Number(item.awardAmount || 0);
         if (amt <= 0) return;
         const b = buckets.find(bk => amt >= bk.min && amt < bk.max);
         if (b) b.count++;
@@ -2517,7 +2529,7 @@ files.download(out_file)`;
         const q = `${y} Q${Math.ceil(m / 3)}`;
         if (!qMap[q]) qMap[q] = { count: 0, totalAmt: 0, amtCount: 0 };
         qMap[q].count++;
-        const amt = parseMoneyToNumber((state.detailsCache[item.key] || {}).amount);
+        const amt = parseMoneyToNumber((state.detailsCache[item.key] || {}).amount) || Number(item.awardAmount || 0);
         if (amt > 0) {
           qMap[q].totalAmt += amt;
           qMap[q].amtCount++;
@@ -2728,6 +2740,7 @@ files.download(out_file)`;
 
     let anaAutoToken = 0;
     async function autoLoadAnalyticsPageDetails(pageItems) {
+      if (analyticsState.rawAwards.length > 5000) return;
       const myToken = ++anaAutoToken;
       const pending = pageItems.filter(it => !state.detailsCache[it.key] && !it._anaLoading);
       if (pending.length === 0) return;
@@ -2918,41 +2931,51 @@ files.download(out_file)`;
       return { recordCount: list.length, detailCount };
     }
 
+    let cloudDbLoadPromise = null;
     async function loadCloudStaticDb() {
-      const badge = document.getElementById("cloudDbBadge");
-      const bust = new Date().toISOString().slice(0, 13);
+      if (cloudDbLoadPromise) return cloudDbLoadPromise;
+      cloudDbLoadPromise = (async () => {
+        const badge = document.getElementById("cloudDbBadge");
+        const bust = new Date().toISOString().slice(0, 13);
 
-      // 1. 先載入 pcc_2yr.json（內含最新 head 筆數與所有已補抓預算詳情 details）讓 Tab 3 立即顯示
-      let baseDetailsCount = 0;
-      let baseLoaded = false;
-      for (const baseUrl of CLOUD_DB_URLS) {
-        if (baseUrl.startsWith("./") && location.protocol === "file:") continue;
-        try {
-          const res = await fetch(`${baseUrl}?v=${bust}`, { cache: "no-cache" });
-          if (!res.ok) continue;
-          const json = await res.json();
-          const { recordCount, detailCount } = applyImportedBigDataPayload(json);
-          baseDetailsCount = detailCount;
-          if (recordCount > 0) {
-            baseLoaded = true;
-            if (badge) {
-              const dtStr = json.generated_at ? String(json.generated_at).slice(0, 10) : "雲端";
-              badge.textContent = `☁️ 雲端資料庫已載入：${recordCount.toLocaleString()} 筆（更新：${dtStr}）`;
-              badge.classList.remove("hidden");
+        // 1. 先載入 pcc_2yr.json（內含最新 head 筆數與所有已補抓預算詳情 details）讓 Tab 3 立即顯示
+        let baseDetailsCount = 0;
+        let baseLoaded = false;
+        for (const baseUrl of CLOUD_DB_URLS) {
+          if (baseUrl.startsWith("./") && location.protocol === "file:") continue;
+          try {
+            const res = await fetch(`${baseUrl}?v=${bust}`, { cache: "no-cache" });
+            if (!res.ok) continue;
+            const json = await res.json();
+            const { recordCount, detailCount } = applyImportedBigDataPayload(json);
+            baseDetailsCount = detailCount;
+            if (recordCount > 0) {
+              baseLoaded = true;
+              if (badge) {
+                const dtStr = json.generated_at ? String(json.generated_at).slice(0, 10) : "雲端";
+                badge.textContent = `☁️ 雲端資料庫已載入：${recordCount.toLocaleString()} 筆（更新：${dtStr}）`;
+                badge.classList.remove("hidden");
+              }
+              if (analyticsState.activeView === "analytics") {
+                try { renderAnalyticsAll(); } catch (err) { console.error("renderAnalyticsAll error:", err); }
+              }
+              break;
             }
-            break;
-          }
-        } catch (_) {}
-      }
+          } catch (_) {}
+        }
 
-      // 2. 檢查 pcc_2yr_manifest.json，於背景分季串流載入近 2 年全台全量數十萬筆決標資料
-      for (const mfUrl of CLOUD_MANIFEST_URLS) {
-        if (mfUrl.startsWith("./") && location.protocol === "file:") continue;
-        try {
-          const mRes = await fetch(`${mfUrl}?v=${bust}`, { cache: "no-cache" });
-          if (!mRes.ok) continue;
-          const manifest = await mRes.json();
-          const shards = Array.isArray(manifest.shards) ? manifest.shards : [];
+        // 2. 檢查 pcc_2yr_manifest.json，於背景分季串流載入近 2 年全台全量數十萬筆決標資料
+        for (const mfUrl of CLOUD_MANIFEST_URLS) {
+          if (mfUrl.startsWith("./") && location.protocol === "file:") continue;
+          let manifest = null;
+          try {
+            const mRes = await fetch(`${mfUrl}?v=${bust}`, { cache: "no-cache" });
+            if (!mRes.ok) continue;
+            manifest = await mRes.json();
+          } catch (_) {
+            continue;
+          }
+          const shards = Array.isArray(manifest && manifest.shards) ? manifest.shards : [];
           if (shards.length === 0) continue;
 
           const basePrefix = mfUrl.startsWith("https://")
@@ -2977,7 +3000,9 @@ files.download(out_file)`;
               badge.textContent = `☁️ 雲端近2年全量載入中：${analyticsState.rawAwards.length.toLocaleString()} / ${totalExpected.toLocaleString()} 筆（${doneShards}/${shards.length} 季）`;
               badge.classList.remove("hidden");
             }
-            if (analyticsState.activeView === "analytics") renderAnalyticsAll();
+            if (analyticsState.activeView === "analytics") {
+              try { renderAnalyticsAll(); } catch (err) { console.error("renderAnalyticsAll error:", err); }
+            }
           }
 
           saveAnalyticsStore(analyticsState.rawAwards);
@@ -2985,11 +3010,14 @@ files.download(out_file)`;
             badge.textContent = `☁️ 雲端近2年全量已載入：${analyticsState.rawAwards.length.toLocaleString()} 筆（含 ${Math.max(baseDetailsCount, Number(manifest.detail_count || 0)).toLocaleString()} 筆底價詳情｜更新：${dtStr}）`;
             badge.classList.remove("hidden");
           }
-          if (analyticsState.activeView === "analytics") renderAnalyticsAll();
+          if (analyticsState.activeView === "analytics") {
+            try { renderAnalyticsAll(); } catch (err) { console.error("renderAnalyticsAll error:", err); }
+          }
           return true;
-        } catch (_) {}
-      }
-      return baseLoaded;
+        }
+        return baseLoaded;
+      })();
+      return cloudDbLoadPromise;
     }
 
     const CLOUD_DAILY_URLS = [
@@ -3318,7 +3346,7 @@ files.download(out_file)`;
       localStorage.setItem(ANALYTICS_SYNC_KEY, monthKey);
       updateMonthlySyncBadge(`每月初自動更新：已同步至 ${monthKey}（新增 ${newRecords.length} 筆｜庫存 ${merged.length} 筆）`, true);
       if (newRecords.length > 0 && analyticsState.rawAwards.length > 0) {
-        analyticsState.rawAwards = merged;
+        mergeParsedBigDataRecords(newRecords);
         if (analyticsState.activeView === "analytics") renderAnalyticsAll();
       }
       return true;
@@ -3346,6 +3374,9 @@ files.download(out_file)`;
       if (analyticsState.rawAwards.length === 0 && stored.length > 0) {
         analyticsState.rawAwards = stored;
         renderAnalyticsAll();
+      }
+      if (analyticsState.rawAwards.length === 0 && cloudDbLoadPromise) {
+        await cloudDbLoadPromise;
       }
       // Check monthly 1st-of-month sync
       runMonthlyPrevMonthSync(false);
@@ -4388,8 +4419,7 @@ files.download(out_file)`;
         : 0;
       const avgAmt = amounts.length > 0 ? amounts.reduce((s, x) => s + x, 0) / amounts.length : 0;
       const avgRatio = ratios.length > 0 ? ratios.reduce((s, x) => s + x, 0) / ratios.length : 0;
-      const minRatio = ratios.length > 0 ? Math.min(...ratios) : 0;
-      const maxRatio = ratios.length > 0 ? Math.max(...ratios) : 0;
+      const { min: minRatio, max: maxRatio } = getMinMax(ratios);
       const avgBidders = bidderCounts.length > 0 ? bidderCounts.reduce((s, x) => s + x, 0) / bidderCounts.length : 0;
 
       const competitors = Object.values(compMap)

@@ -27,13 +27,13 @@ jobs:
 
       - name: Sync Tab 1 (awards), Tab 2 (35-day open tenders), and Tab 3 (2-yr bigdata)
         run: |
-          python sync_pcc_bigdata.py --repo . --pages 2 --max-details 40 --max-daily-details 40 --open-period-days 35 --no-push
+          python sync_pcc_bigdata.py --repo . --pages 2 --max-details 40 --max-daily-details 40 --open-period-days 35 --backfill-2yr-days 7 --no-push
 
-      - name: Commit and push updated data/pcc_daily.json and data/pcc_2yr.json
+      - name: Commit and push updated data/pcc_daily.json and 2-yr shards
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/pcc_daily.json data/pcc_2yr.json
+          git add data/pcc_daily.json data/pcc_2yr.json data/pcc_2yr_manifest.json data/pcc_2yr_*.json
           if git diff --cached --quiet; then
             echo "No changes in data files."
           else

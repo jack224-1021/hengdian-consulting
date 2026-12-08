@@ -864,9 +864,10 @@
       if (!type.includes("決標") || type.includes("無法決標")) return null;
 
       const unitName = String(rec.unit_name || "");
+      const deptName = String(rec.dept_name || "");
       const title = String(brief.title || "");
       const companies = parseCompanies(brief);
-      const city = detectCity(unitName, title);
+      const city = detectCity(unitName, title, deptName);
       const key = `${rec.unit_id || ""}__${rec.job_number || ""}`;
       const awardAmount = Number(rec.award_amount || rec.awardAmount || 0) || 0;
       const budgetAmount = Number(rec.budget_amount || rec.budgetAmount || 0) || 0;
@@ -976,6 +977,10 @@
       if (!document.getElementById("endDateInput").value) {
         document.getElementById("endDateInput").value = todayDash;
       }
+      setApiStatus("loading", "載入雲端最新決標與等標期全量中...");
+      const loadedCloudDaily = await loadCloudDailyFallback();
+      if (loadedCloudDaily) return;
+
       setApiStatus("loading", "取得採購網最新日期中...");
       try {
         let latestRaw = "";

@@ -24,7 +24,25 @@ import urllib.request
 API_BASE = "https://pcc-api.openfun.app/api"
 DEFAULT_REPO_DIR = os.path.dirname(os.path.abspath(__file__))
 GDRIVE_DATA_FOLDER_ID = "1N9EtLib2aYWkr4x7F5ziBa1YwyetT2xg"
-GDRIVE_DAILY_FILE_ID = ""  # 若已有雲端 file_id 可直接原位更新；留空則由 gdrive CLI 自動查詢/上傳
+
+CORE_BIGDATA_KEYWORDS = (
+    "出流管制",
+    "水土保持",
+    "水保",
+    "設計監造",
+    "委託設計",
+    "委託監造",
+    "規劃設計",
+    "排水",
+    "水利",
+    "滯洪池",
+    "護岸",
+    "顧問",
+    "測量",
+    "測繪",
+    "審查",
+    "技術服務",
+)
 DEFAULT_KEYWORDS = [
     "出流管制",
     "水土保持",
@@ -374,8 +392,8 @@ def extract_radar_detail(target_rec: dict) -> dict:
     return parsed
 
 
-def sync_daily_to_gdrive(daily_file: str) -> None:
-    """若本機已安裝並登入 gdrive CLI，自動將 pcc_daily.json 同步至 Google Drive data/ 資料夾。"""
+def sync_data_to_gdrive(file_paths: list[str]) -> None:
+    """若本機已安裝並登入 gdrive CLI，自動將 pcc_daily.json 與 pcc_2yr.json 同步至 Google Drive data/ 資料夾。"""
     import shutil
     gdrive_bin = shutil.which("gdrive")
     if not gdrive_bin:
@@ -386,36 +404,40 @@ def sync_daily_to_gdrive(daily_file: str) -> None:
             [gdrive_bin, "readonly", "ls", GDRIVE_DATA_FOLDER_ID, "--max", "50"],
             capture_output=True, text=True, encoding="utf-8", errors="ignore"
         )
-        target_id = ""
+        existing = {}
         for line in ls_res.stdout.splitlines():
-            if "pcc_daily.json" in line:
-                parts = line.split()
-                if parts:
-                    target_id = parts[0]
-                    break
-        if target_id:
-            subprocess.run([gdrive_bin, "mutate", "update", target_id, daily_file], check=True)
-            print(f"[Google Drive] 已原位更新 pcc_daily.json (ID: {target_id})")
-        else:
-            subprocess.run([gdrive_bin, "mutate", "upload", daily_file, "--parent", GDRIVE_DATA_FOLDER_ID], check=True)
-            print("[Google Drive] 已上傳新檔 pcc_daily.json 至 data/ 資料夾")
+            parts = line.split()
+            if len(parts) >= 2 and parts[1].endswith(".json"):
+                existing[parts[1]] = parts[0]
+
+        for fp in file_paths:
+            if not fp or not os.path.exists(fp):
+                continue
+            fname = os.path.basename(fp)
+            if fname in existing:
+                subprocess.run([gdrive_bin, "mutate", "update", existing[fname], fp], check=True)
+                print(f"[Google Drive] 已原位更新 {fname} (ID: {existing[fname]})")
+            else:
+                subprocess.run([gdrive_bin, "mutate", "upload", fp, "--parent", GDRIVE_DATA_FOLDER_ID], check=True)
+                print(f"[Google Drive] 已上傳新檔 {fname} 至 data/ 資料夾")
     except Exception as e:
-        print(f"[Google Drive] 同步 pcc_daily.json 失敗（不影響 GitHub 推送）：{e}")
+        print(f"[Google Drive] 同步失敗（不影響 GitHub 推送）：{e}")
 
 
 def main():
     parser = argparse.ArgumentParser(description="同步採購網近 2 年決標大數據至 Google Drive 與 GitHub Pages")
     parser.add_argument("--repo", default=DEFAULT_REPO_DIR, help="網站本機資料夾路徑")
     parser.add_argument("--keywords", nargs="+", default=DEFAULT_KEYWORDS, help="要追蹤的標案關鍵字")
-    parser.add_argument("--pages", type=int, default=8, help="每個關鍵字最多抓取頁數")
-    parser.add_argument("--max-details", type=int, default=150, help="本次最多補抓幾筆近2年標案的預算與決標金額")
-    parser.add_argument("--max-daily-details", type=int, default=25, help="本次最多補抓幾筆每日公告詳情（優先抓取 Tab 2 招標中重點案）")
+    parser.add_argument("--pages", type=int, default=2, help="每個關鍵字最多抓取頁數（預設 2 頁）")
+    parser.add_argument("--max-details", type=int, default=40, help="本次最多補抓幾筆近2年標案的預算與決標金額")
+    parser.add_argument("--max-daily-details", type=int, default=40, help="本次最多補抓幾筆每日公告詳情（Tab 1 決標與 Tab 2 招標平分）")
     parser.add_argument("--token", default="", help="選填 OpenFun API Token（亦可設 OPENFUN_API_TOKEN 或 .openfun_token）")
     parser.add_argument("--force-daily", action="store_true", help="忽略已快取日期，強制重抓近 3 個工作日清單")
     parser.add_argument("--open-period-days", type=int, default=35, help="同步等標期內（未截標）公告之回溯天數（預設 35 日）")
     parser.add_argument("--no-push", action="store_true", help="只存檔到資料夾，不執行 git push")
-    parser.add_argument("--daily-only", action="store_true", help="只抓每日全量與近 35 日等標期內公告 pcc_daily.json")
-    parser.add_argument("--sync-gdrive", action="store_true", help="同步將 data/pcc_daily.json 上傳／原位更新至 Google Drive")
+    parser.add_argument("--daily-only", action="store_true", help="只抓每日全量與近 35 日等標期內公告 pcc_daily.json（略過關鍵字補抓 pcc_2yr.json）")
+    parser.add_argument("--skip-2yr", action="store_true", help="略過改寫 pcc_2yr.json")
+    parser.add_argument("--sync-gdrive", action="store_true", help="同步將 data/pcc_daily.json 與 pcc_2yr.json 上傳／原位更新至 Google Drive")
     args = parser.parse_args()
 
     token = load_api_token(args.repo, args.token)
@@ -444,101 +466,7 @@ def main():
         except Exception as e:
             print(f"[警告] 讀取舊庫失敗，將重新建立：{e}")
 
-    # 1. 依關鍵字抓取近 2 年決標案（--daily-only 且已有 pcc_2yr.json 時略過改寫）
-    rate_limited_abort = False
-    if not (args.daily_only and os.path.exists(out_file)):
-        new_cnt = 0
-        if args.daily_only:
-            args.keywords = []
-            args.max_details = 0
-        consecutive_429 = 0
-
-        for kw in args.keywords:
-            if rate_limited_abort:
-                break
-            print(f"[搜尋關鍵字] {kw} ...")
-            for page in range(1, args.pages + 1):
-                url = f"{API_BASE}/searchbytitle?query={urllib.parse.quote(kw)}&page={page}"
-                try:
-                    data = fetch_json(url, timeout=15, token=token)
-                    consecutive_429 = 0
-                except RateLimitError as e:
-                    print(f"  第 {page} 頁觸發限流：{e}")
-                    consecutive_429 += 1
-                    if consecutive_429 >= 2:
-                        print("[斷點保護] 連續 2 次觸發 429 限流，立即保存現有進度並跳至下一步。")
-                        rate_limited_abort = True
-                    break
-                except Exception as e:
-                    print(f"  第 {page} 頁失敗：{e}")
-                    break
-                recs = data.get("records", [])
-                if not recs:
-                    break
-                all_older = True
-                for rec in recs:
-                    d = str(rec.get("date", ""))
-                    if d >= cutoff_ymd:
-                        all_older = False
-                    if d < cutoff_ymd:
-                        continue
-                    btype = str((rec.get("brief") or {}).get("type", ""))
-                    if "決標" not in btype or "無法決標" in btype:
-                        continue
-                    uk = f"{d}_{rec.get('unit_id', '')}__{rec.get('job_number', '')}"
-                    if uk not in records_map:
-                        records_map[uk] = rec
-                        new_cnt += 1
-                if all_older:
-                    break
-                time.sleep(0.8)
-
-        # 2. 補抓尚未讀取預算與決標金額的標案詳情（每 15 筆存一次斷點）
-        sorted_records = sorted(records_map.values(), key=lambda x: str(x.get("date", "")), reverse=True)
-        fetched_details = 0
-        consecutive_429 = 0
-        for rec in sorted_records:
-            if fetched_details >= args.max_details or rate_limited_abort:
-                break
-            uid = str(rec.get("unit_id", ""))
-            job = str(rec.get("job_number", ""))
-            dkey = f"{uid}__{job}"
-            if not uid or not job or dkey in details_map:
-                continue
-            turl = f"{API_BASE}/tender?unit_id={urllib.parse.quote(uid)}&job_number={urllib.parse.quote(job)}"
-            try:
-                tdata = fetch_json(turl, timeout=12, token=token)
-                consecutive_429 = 0
-                trecs = tdata.get("records", [])
-                award_rec = next((r for r in trecs if "決標" in str((r.get("brief") or {}).get("type", ""))), None)
-                if not award_rec and trecs:
-                    award_rec = trecs[-1]
-                if award_rec and award_rec.get("detail"):
-                    parsed = parse_detail_fields(award_rec["detail"])
-                    if award_rec.get("url") and not parsed.get("pccUrl"):
-                        parsed["pccUrl"] = award_rec["url"]
-                    details_map[dkey] = parsed
-                    fetched_details += 1
-                    if fetched_details % 15 == 0:
-                        save_2yr_payload(out_file, records_map, details_map)
-                        print(f"  [斷點存檔] 已補抓預算詳情：{fetched_details}/{args.max_details}")
-            except RateLimitError as e:
-                print(f"  [429 中斷] 詳情查詢達重試上限：{e}")
-                consecutive_429 += 1
-                if consecutive_429 >= 2:
-                    save_2yr_payload(out_file, records_map, details_map)
-                    print("[斷點保護] 已保存部分詳情並結束近 2 年補抓。")
-                    break
-            except Exception:
-                pass
-            time.sleep(1.0)
-
-        sorted_records, details_map = save_2yr_payload(out_file, records_map, details_map)
-        print(f"[存檔完成] {out_file}（新增 {new_cnt} 筆標案｜總計 {len(sorted_records)} 筆｜含 {len(details_map)} 筆預算詳情）")
-    else:
-        print(f"[Daily-Only] 略過改寫 {out_file}，直接進入每日公告同步。")
-
-    # 3. 抓取最新 3 個工作日的全量公告 + 近 N 日（預設 35 日）全量等標期內公告存進 data/pcc_daily.json
+    # 1. 抓取最新 3 個工作日的全量公告 + 近 N 日（預設 35 日）全量等標期內公告（供 Tab 1 & Tab 2）
     daily_file = os.path.join(data_dir, "pcc_daily.json")
     open_cache_file = os.path.join(data_dir, "pcc_open_dates_cache.json")
     daily_rec_map = {}
@@ -588,7 +516,6 @@ def main():
     yesterday_ymd = (datetime.date.today() - datetime.timedelta(days=1)).strftime("%Y%m%d")
     refresh_dates = {today_ymd, yesterday_ymd}
 
-    # 先抓取近 open_period_days（預設 35 日）全量公告（採增量快取：歷史日期已抓過直接跳過，僅抓缺漏日與今/昨日）
     open_days = max(7, args.open_period_days)
     spdt_cutoff = (datetime.date.today() - datetime.timedelta(days=open_days)).strftime("%Y%m%d")
     open_map = {
@@ -610,7 +537,6 @@ def main():
             recs = d_data.get("records", [])
             open_fetched_dates.add(d_str)
             fetched_new_days += 1
-            # 若屬於最近 10 日內，順便收進 daily_rec_map 供 Tab 1 取最新 3 個有資料的工作日
             if offset <= 10 and recs:
                 for rec in recs:
                     uk = f"{rec.get('date', d_str)}_{rec.get('unit_id', '')}__{rec.get('job_number', '')}"
@@ -643,7 +569,6 @@ def main():
 
     save_open_cache(open_cache_file, open_fetched_dates, open_map, closed_dates_map)
 
-    # 確保有最新 3 個工作日的全量公告供 Tab 1（決標開發）使用
     non_empty_dates = sorted({str(r.get("date", "")) for r in daily_rec_map.values() if r.get("date")}, reverse=True)
     daily_dates = non_empty_dates[:3]
     if daily_dates:
@@ -652,64 +577,88 @@ def main():
     else:
         daily_records = []
 
-    # 依「Tab 2 招標雷達未截標重點案」優先順序補抓詳情
-    def radar_priority_key(rec: dict) -> tuple:
+    # 2. Tab 1 決標案 + Tab 2 招標中重點案：平分 max_daily_details 補抓詳情
+    award_candidates = []
+    radar_candidates = []
+    for rec in daily_records:
         brief = rec.get("brief") or {}
         btype = str(brief.get("type", ""))
         cat = str(brief.get("category", ""))
         title = str(brief.get("title", ""))
-        is_open_tender = ("決標" not in btype) and ("無法決標" not in btype)
-        has_kw = any(k in title for k in RADAR_PRIORITY_KEYWORDS)
-        is_relevant_cat = ("勞務" in cat) or ("工程" in cat)
-        return (
-            0 if (is_open_tender and has_kw) else (1 if is_open_tender else 2),
-            0 if has_kw else (1 if is_relevant_cat else 2),
-            -int(str(rec.get("date", "0")) or 0),
-        )
+        is_rel = ("工程" in cat) or ("勞務" in cat) or any(k in title for k in RADAR_PRIORITY_KEYWORDS)
+        if not is_rel:
+            continue
+        if "決標" in btype and "無法決標" not in btype:
+            award_candidates.append(rec)
+        elif is_open_tender_type(btype):
+            radar_candidates.append(rec)
 
-    prioritized_daily = sorted(daily_records, key=radar_priority_key)
-    daily_detail_fetched = 0
-    consecutive_429 = 0
-    for rec in prioritized_daily:
-        if daily_detail_fetched >= args.max_daily_details:
-            break
+    def _kw_date_key(rec: dict, priority_kws: tuple) -> tuple:
         brief = rec.get("brief") or {}
-        cat = str(brief.get("category", ""))
         title = str(brief.get("title", ""))
-        if not ("工程" in cat or "勞務" in cat or any(k in title for k in RADAR_PRIORITY_KEYWORDS)):
-            continue
-        uid = str(rec.get("unit_id", ""))
-        job = str(rec.get("job_number", ""))
-        dkey = f"{uid}__{job}"
-        if not uid or not job or dkey in daily_details:
-            continue
-        if dkey in details_map and "決標" in str(brief.get("type", "")):
-            daily_details[dkey] = details_map[dkey]
-            continue
-        try:
-            tdata = fetch_json(f"{API_BASE}/tender?unit_id={urllib.parse.quote(uid)}&job_number={urllib.parse.quote(job)}", timeout=12, token=token)
-            consecutive_429 = 0
-            trecs = tdata.get("records", [])
-            target_rec = next((r for r in reversed(trecs) if r.get("detail")), None)
-            if target_rec and target_rec.get("detail"):
-                daily_details[dkey] = extract_radar_detail(target_rec)
-                daily_detail_fetched += 1
-                if daily_detail_fetched % 10 == 0:
-                    save_daily_payload(daily_file, daily_dates, daily_records, daily_details)
-                    print(f"  [每日斷點存檔] 已補抓重點詳情：{daily_detail_fetched}/{args.max_daily_details}")
-        except RateLimitError as e:
-            print(f"  [429 保護] 每日詳情抓取達重試上限：{e}")
-            consecutive_429 += 1
-            if consecutive_429 >= 2:
-                save_daily_payload(daily_file, daily_dates, daily_records, daily_details)
-                print("[斷點保護] 連續 2 次觸發 429，已保留現有每日公告與詳情。")
+        cat = str(brief.get("category", ""))
+        has_kw = any(k in title for k in priority_kws)
+        return (0 if has_kw else 1, 0 if ("勞務" in cat or "工程" in cat) else 1, -int(str(rec.get("date", "0")) or 0))
+
+    award_candidates.sort(key=lambda r: _kw_date_key(r, CORE_BIGDATA_KEYWORDS))
+    radar_candidates.sort(key=lambda r: _kw_date_key(r, RADAR_PRIORITY_KEYWORDS))
+
+    half_quota = max(1, args.max_daily_details // 2) if args.max_daily_details > 0 else 0
+    rem_quota = max(0, args.max_daily_details - half_quota)
+
+    def fetch_daily_details_batch(cands: list[dict], limit: int, label: str) -> int:
+        cnt = 0
+        consec_429 = 0
+        for rec in cands:
+            if cnt >= limit:
                 break
-        except Exception:
-            pass
-        time.sleep(1.0)
+            uid = str(rec.get("unit_id", ""))
+            job = str(rec.get("job_number", ""))
+            dkey = f"{uid}__{job}"
+            if not uid or not job or dkey in daily_details:
+                continue
+            btype = str((rec.get("brief") or {}).get("type", ""))
+            if dkey in details_map and "決標" in btype:
+                daily_details[dkey] = details_map[dkey]
+                continue
+            try:
+                tdata = fetch_json(f"{API_BASE}/tender?unit_id={urllib.parse.quote(uid)}&job_number={urllib.parse.quote(job)}", timeout=12, token=token)
+                consec_429 = 0
+                trecs = tdata.get("records", [])
+                if "決標" in btype:
+                    target_rec = next((r for r in trecs if "決標" in str((r.get("brief") or {}).get("type", "")) and r.get("detail")), None)
+                else:
+                    target_rec = next((r for r in reversed(trecs) if r.get("detail")), None)
+                if not target_rec:
+                    target_rec = next((r for r in reversed(trecs) if r.get("detail")), None)
+                if target_rec and target_rec.get("detail"):
+                    det = extract_radar_detail(target_rec)
+                    daily_details[dkey] = det
+                    if "決標" in btype and dkey in records_map_by_dkey():
+                        details_map[dkey] = det
+                    cnt += 1
+                    if cnt % 10 == 0:
+                        save_daily_payload(daily_file, daily_dates, daily_records, daily_details, open_dates=sorted(open_fetched_dates))
+                        print(f"  [{label}] 已補抓詳情：{cnt}/{limit}")
+            except RateLimitError as e:
+                print(f"  [429 保護] {label} 詳情抓取達重試上限：{e}")
+                consec_429 += 1
+                if consec_429 >= 2:
+                    break
+            except Exception:
+                pass
+            time.sleep(0.8)
+        return cnt
+
+    def records_map_by_dkey():
+        return {f"{r.get('unit_id', '')}__{r.get('job_number', '')}" for r in records_map.values()}
+
+    if args.max_daily_details > 0:
+        got_a = fetch_daily_details_batch(award_candidates, half_quota, "Tab 1 決標開發")
+        got_r = fetch_daily_details_batch(radar_candidates, rem_quota, "Tab 2 招標雷達")
+        print(f"[每日詳情] 本次新增 Tab 1 決標詳情 {got_a} 筆、Tab 2 招標詳情 {got_r} 筆")
 
     if daily_records or open_map:
-        # 剔除已有較新決標/無法決標公告、或截止日期已過期的項目
         open_tenders = []
         for dk, rec in open_map.items():
             rec_date = str(rec.get("date", ""))
@@ -721,7 +670,6 @@ def main():
                 continue
             open_tenders.append(rec)
 
-        # 清理不再使用的詳情鍵值（保留 daily_records 與 open_tenders 兩邊都有用到的）
         valid_daily_keys = {f"{r.get('unit_id', '')}__{r.get('job_number', '')}" for r in daily_records} | {
             f"{r.get('unit_id', '')}__{r.get('job_number', '')}" for r in open_tenders
         }
@@ -735,10 +683,127 @@ def main():
             open_dates=sorted(open_fetched_dates),
         )
         print(f"[每日存檔] {daily_file}（近3日 {len(daily_records)} 筆｜等標期內全量 {len(open_tenders)} 筆｜含 {len(daily_details)} 筆詳情）")
-        if args.sync_gdrive:
-            sync_daily_to_gdrive(daily_file)
     else:
         print("[每日存檔] 本次未取得有效每日公告資料（請檢查限流或稍後重試）。")
+
+    # 3. 更新 Tab 3（近 2 年標案大數據分析 data/pcc_2yr.json）：雙來源彙整（每日核心新決標＋關鍵字增量）
+    skip_2yr = args.skip_2yr or (args.daily_only and os.path.exists(out_file))
+    if not skip_2yr:
+        new_cnt = 0
+        # 3A. 直接從最新 3 日全量決標公告中匯入命中核心領域的標案（零額外 API 請求）
+        for rec in daily_records:
+            d = str(rec.get("date", ""))
+            if d < cutoff_ymd:
+                continue
+            brief = rec.get("brief") or {}
+            btype = str(brief.get("type", ""))
+            if "決標" not in btype or "無法決標" in btype:
+                continue
+            cat = str(brief.get("category", ""))
+            title = str(brief.get("title", ""))
+            if not (any(kw in title for kw in CORE_BIGDATA_KEYWORDS) or "867" in cat):
+                continue
+            uk = f"{d}_{rec.get('unit_id', '')}__{rec.get('job_number', '')}"
+            if uk not in records_map:
+                records_map[uk] = rec
+                new_cnt += 1
+            dk = f"{rec.get('unit_id', '')}__{rec.get('job_number', '')}"
+            if dk in daily_details and dk not in details_map:
+                details_map[dk] = daily_details[dk]
+
+        # 3B. 8 大核心關鍵字增量抓取近 2 年決標案
+        rate_limited_abort = False
+        consecutive_429 = 0
+        for kw in args.keywords:
+            if rate_limited_abort:
+                break
+            print(f"[近2年大數據｜關鍵字] {kw} ...")
+            for page in range(1, args.pages + 1):
+                url = f"{API_BASE}/searchbytitle?query={urllib.parse.quote(kw)}&page={page}"
+                try:
+                    data = fetch_json(url, timeout=15, token=token)
+                    consecutive_429 = 0
+                except RateLimitError as e:
+                    print(f"  第 {page} 頁觸發限流：{e}")
+                    consecutive_429 += 1
+                    if consecutive_429 >= 2:
+                        print("[斷點保護] 連續 2 次觸發 429 限流，保存目前進度並跳至詳情補抓。")
+                        rate_limited_abort = True
+                    break
+                except Exception as e:
+                    print(f"  第 {page} 頁失敗：{e}")
+                    break
+                recs = data.get("records", [])
+                if not recs:
+                    break
+                all_older = True
+                for rec in recs:
+                    d = str(rec.get("date", ""))
+                    if d >= cutoff_ymd:
+                        all_older = False
+                    if d < cutoff_ymd:
+                        continue
+                    btype = str((rec.get("brief") or {}).get("type", ""))
+                    if "決標" not in btype or "無法決標" in btype:
+                        continue
+                    uk = f"{d}_{rec.get('unit_id', '')}__{rec.get('job_number', '')}"
+                    if uk not in records_map:
+                        records_map[uk] = rec
+                        new_cnt += 1
+                if all_older:
+                    break
+                time.sleep(0.8)
+
+        # 3C. 增量補抓尚未讀取底價與預算的近 2 年標案詳情
+        sorted_records = sorted(records_map.values(), key=lambda x: str(x.get("date", "")), reverse=True)
+        fetched_details = 0
+        consecutive_429 = 0
+        for rec in sorted_records:
+            if fetched_details >= args.max_details or rate_limited_abort:
+                break
+            uid = str(rec.get("unit_id", ""))
+            job = str(rec.get("job_number", ""))
+            dkey = f"{uid}__{job}"
+            if not uid or not job or dkey in details_map:
+                continue
+            if dkey in daily_details:
+                details_map[dkey] = daily_details[dkey]
+                continue
+            turl = f"{API_BASE}/tender?unit_id={urllib.parse.quote(uid)}&job_number={urllib.parse.quote(job)}"
+            try:
+                tdata = fetch_json(turl, timeout=12, token=token)
+                consecutive_429 = 0
+                trecs = tdata.get("records", [])
+                award_rec = next((r for r in trecs if "決標" in str((r.get("brief") or {}).get("type", ""))), None)
+                if not award_rec and trecs:
+                    award_rec = trecs[-1]
+                if award_rec and award_rec.get("detail"):
+                    parsed = parse_detail_fields(award_rec["detail"])
+                    if award_rec.get("url") and not parsed.get("pccUrl"):
+                        parsed["pccUrl"] = award_rec["url"]
+                    details_map[dkey] = parsed
+                    fetched_details += 1
+                    if fetched_details % 15 == 0:
+                        save_2yr_payload(out_file, records_map, details_map)
+                        print(f"  [近2年斷點存檔] 已補抓預算詳情：{fetched_details}/{args.max_details}")
+            except RateLimitError as e:
+                print(f"  [429 中斷] 近2年詳情查詢達重試上限：{e}")
+                consecutive_429 += 1
+                if consecutive_429 >= 2:
+                    save_2yr_payload(out_file, records_map, details_map)
+                    print("[斷點保護] 已保存部分詳情並結束近 2 年補抓。")
+                    break
+            except Exception:
+                pass
+            time.sleep(0.9)
+
+        sorted_records, details_map = save_2yr_payload(out_file, records_map, details_map)
+        print(f"[近2年存檔] {out_file}（新增 {new_cnt} 筆｜總計 {len(sorted_records)} 筆｜含 {len(details_map)} 筆預算詳情）")
+    else:
+        print(f"[略過近2年] 已略過改寫 {out_file}。")
+
+    if args.sync_gdrive:
+        sync_data_to_gdrive([daily_file, out_file])
 
     if not args.no_push and os.path.isdir(os.path.join(args.repo, ".git")):
         try:

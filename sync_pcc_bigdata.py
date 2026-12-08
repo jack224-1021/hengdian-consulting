@@ -267,6 +267,71 @@ def is_deadline_expired(deadline_str: str) -> bool:
         return False
 
 
+def encode_compact_award_tuple(rec: dict) -> list:
+    """將單筆決標公告壓縮為 12 欄陣列 (tuple_v1)，節省 60% 空間。"""
+    brief = rec.get("brief") or {}
+    comp = brief.get("companies") or {}
+    names = comp.get("names") or []
+    ids = comp.get("ids") or []
+    nk = comp.get("name_key") or {}
+    winners = [
+        n for n in names
+        if any("得標廠商" in str(pt) and "未得標" not in str(pt) for pt in (nk.get(n) or []))
+    ]
+    return [
+        str(rec.get("date") or ""),
+        str(rec.get("unit_id") or ""),
+        str(rec.get("unit_name") or ""),
+        str(rec.get("dept_name") or ""),
+        str(rec.get("job_number") or ""),
+        str(brief.get("title") or ""),
+        rec.get("award_amount"),
+        rec.get("budget_amount"),
+        names,
+        ids,
+        winners,
+        str(brief.get("category") or ""),
+    ]
+
+
+def decode_compact_award_tuple(tup: list) -> dict:
+    """將 tuple_v1 還原為標準 record 結構以供 records_map 統一合併。"""
+    names = tup[8] if len(tup) > 8 and isinstance(tup[8], list) else []
+    ids = tup[9] if len(tup) > 9 and isinstance(tup[9], list) else []
+    winners = set(tup[10] if len(tup) > 10 and isinstance(tup[10], list) else [])
+    cat = tup[11] if len(tup) > 11 else ""
+    name_key = {n: ["得標廠商"] for n in names if n in winners}
+    return {
+        "date": tup[0] or "",
+        "unit_id": tup[1] or "",
+        "unit_name": tup[2] or "",
+        "dept_name": tup[3] or "",
+        "job_number": tup[4] or "",
+        "award_amount": tup[6],
+        "budget_amount": tup[7],
+        "brief": {
+            "type": "決標公告",
+            "title": tup[5] or "",
+            "category": cat or "",
+            "companies": {
+                "names": names,
+                "ids": ids,
+                "name_key": name_key,
+            },
+        },
+    }
+
+
+def date_to_quarter(ymd: str) -> str:
+    s = str(ymd or "")
+    if len(s) < 6 or not s[:6].isdigit():
+        return "unknown"
+    y = s[:4]
+    m = int(s[4:6])
+    q = (m - 1) // 3 + 1
+    return f"{y}Q{q}"
+
+
 def save_2yr_payload(out_file: str, records_map: dict, details_map: dict) -> tuple[list, dict]:
     sorted_records = sorted(records_map.values(), key=lambda x: str(x.get("date", "")), reverse=True)
     valid_dkeys = {f"{r.get('unit_id', '')}__{r.get('job_number', '')}" for r in sorted_records}
@@ -283,16 +348,71 @@ def save_2yr_payload(out_file: str, records_map: dict, details_map: dict) -> tup
                 bud = _parse_money_int(det.get("budget"))
                 if bud:
                     r["budget_amount"] = bud
+    # pcc_2yr.json 保留最新 12,000 筆（約近期 2～3 週或核心案）以維持首屏秒開，全量則由分季 shard 承載
+    head_records = [encode_compact_award_tuple(r) for r in sorted_records[:12000]]
     payload = {
         "generated_at": datetime.datetime.now().isoformat(),
-        "record_count": len(sorted_records),
+        "format": "tuple_v1",
+        "total_2yr_count": len(sorted_records),
+        "record_count": len(head_records),
         "detail_count": len(cleaned_details),
-        "records": sorted_records,
+        "records": head_records,
         "details": cleaned_details,
     }
     with open(out_file, "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False, separators=(",", ":"))
     return sorted_records, cleaned_details
+
+
+def save_2yr_sharded(
+    data_dir: str,
+    out_file: str,
+    records_map: dict,
+    details_map: dict,
+    fetched_2yr_dates: set[str],
+) -> tuple[list, dict, list[dict]]:
+    """將近 2 年全部決標案件依季度分片寫入 data/pcc_2yr_YYYYQ#.json，並更新 manifest 與 pcc_2yr.json。"""
+    sorted_records, cleaned_details = save_2yr_payload(out_file, records_map, details_map)
+
+    by_quarter: dict[str, list] = {}
+    for r in sorted_records:
+        q = date_to_quarter(r.get("date", ""))
+        if q == "unknown":
+            continue
+        by_quarter.setdefault(q, []).append(encode_compact_award_tuple(r))
+
+    shards_meta = []
+    for q in sorted(by_quarter.keys(), reverse=True):
+        tups = by_quarter[q]
+        fname = f"pcc_2yr_{q}.json"
+        fpath = os.path.join(data_dir, fname)
+        shard_payload = {
+            "generated_at": datetime.datetime.now().isoformat(),
+            "format": "tuple_v1",
+            "quarter": q,
+            "record_count": len(tups),
+            "records": tups,
+        }
+        with open(fpath, "w", encoding="utf-8") as f:
+            json.dump(shard_payload, f, ensure_ascii=False, separators=(",", ":"))
+        shards_meta.append({
+            "quarter": q,
+            "file": f"data/{fname}",
+            "count": len(tups),
+            "size_kb": round(os.path.getsize(fpath) / 1024, 1),
+        })
+
+    manifest_file = os.path.join(data_dir, "pcc_2yr_manifest.json")
+    manifest_payload = {
+        "generated_at": datetime.datetime.now().isoformat(),
+        "total_records": len(sorted_records),
+        "detail_count": len(cleaned_details),
+        "fetched_dates": sorted(fetched_2yr_dates, reverse=True),
+        "shards": shards_meta,
+    }
+    with open(manifest_file, "w", encoding="utf-8") as f:
+        json.dump(manifest_payload, f, ensure_ascii=False, separators=(",", ":"))
+    return sorted_records, cleaned_details, shards_meta
 
 
 def compact_open_record(rec: dict) -> dict:
@@ -437,6 +557,7 @@ def main():
     parser.add_argument("--no-push", action="store_true", help="只存檔到資料夾，不執行 git push")
     parser.add_argument("--daily-only", action="store_true", help="只抓每日全量與近 35 日等標期內公告 pcc_daily.json（略過關鍵字補抓 pcc_2yr.json）")
     parser.add_argument("--skip-2yr", action="store_true", help="略過改寫 pcc_2yr.json")
+    parser.add_argument("--backfill-2yr-days", type=int, default=7, help="近 2 年全量決標回補天數（首次全量設 730，日常排程預設 7）")
     parser.add_argument("--sync-gdrive", action="store_true", help="同步將 data/pcc_daily.json 與 pcc_2yr.json 上傳／原位更新至 Google Drive")
     args = parser.parse_args()
 
@@ -447,22 +568,45 @@ def main():
     data_dir = os.path.join(args.repo, "data")
     os.makedirs(data_dir, exist_ok=True)
     out_file = os.path.join(data_dir, "pcc_2yr.json")
+    manifest_file = os.path.join(data_dir, "pcc_2yr_manifest.json")
 
     cutoff_ymd = (datetime.date.today() - datetime.timedelta(days=730)).strftime("%Y%m%d")
     records_map = {}
     details_map = {}
+    fetched_2yr_dates: set[str] = set()
+
+    if os.path.exists(manifest_file):
+        try:
+            with open(manifest_file, "r", encoding="utf-8") as f:
+                mf = json.load(f)
+            fetched_2yr_dates = {str(d) for d in (mf.get("fetched_dates") or []) if str(d) >= cutoff_ymd}
+            for sh in mf.get("shards") or []:
+                sp = os.path.join(args.repo, sh.get("file", ""))
+                if not os.path.exists(sp):
+                    continue
+                with open(sp, "r", encoding="utf-8") as sf:
+                    sd = json.load(sf)
+                for item in sd.get("records") or []:
+                    r = decode_compact_award_tuple(item) if isinstance(item, list) else item
+                    d = str(r.get("date", ""))
+                    if d >= cutoff_ymd and r.get("brief"):
+                        k = f"{d}_{r.get('unit_id', '')}__{r.get('job_number', '')}"
+                        records_map[k] = r
+        except Exception as e:
+            print(f"[警告] 讀取近2年分片清單失敗：{e}")
 
     if os.path.exists(out_file):
         try:
             with open(out_file, "r", encoding="utf-8") as f:
                 old = json.load(f)
-            for r in old.get("records", []):
+            for item in old.get("records", []):
+                r = decode_compact_award_tuple(item) if isinstance(item, list) else item
                 d = str(r.get("date", ""))
                 k = f"{d}_{r.get('unit_id', '')}__{r.get('job_number', '')}"
-                if d >= cutoff_ymd and r.get("brief"):
+                if d >= cutoff_ymd and r.get("brief") and k not in records_map:
                     records_map[k] = r
             details_map = old.get("details", {}) or {}
-            print(f"[載入舊庫] 現有 {len(records_map)} 筆標案、{len(details_map)} 筆預算詳情")
+            print(f"[載入舊庫] 現有 {len(records_map)} 筆近2年決標標案、{len(details_map)} 筆預算詳情（已快取 {len(fetched_2yr_dates)} 日）")
         except Exception as e:
             print(f"[警告] 讀取舊庫失敗，將重新建立：{e}")
 
@@ -686,11 +830,11 @@ def main():
     else:
         print("[每日存檔] 本次未取得有效每日公告資料（請檢查限流或稍後重試）。")
 
-    # 3. 更新 Tab 3（近 2 年標案大數據分析 data/pcc_2yr.json）：雙來源彙整（每日核心新決標＋關鍵字增量）
+    # 3. 更新 Tab 3（近 2 年全量決標大數據分析：分季分片儲存 data/pcc_2yr_YYYYQ#.json + manifest）
     skip_2yr = args.skip_2yr or (args.daily_only and os.path.exists(out_file))
     if not skip_2yr:
         new_cnt = 0
-        # 3A. 直接從最新 3 日全量決標公告中匯入命中核心領域的標案（零額外 API 請求）
+        # 3A. 將最新 3 日全量決標公告與 open_fetched_dates 已抓到的歷史日併入
         for rec in daily_records:
             d = str(rec.get("date", ""))
             if d < cutoff_ymd:
@@ -698,10 +842,6 @@ def main():
             brief = rec.get("brief") or {}
             btype = str(brief.get("type", ""))
             if "決標" not in btype or "無法決標" in btype:
-                continue
-            cat = str(brief.get("category", ""))
-            title = str(brief.get("title", ""))
-            if not (any(kw in title for kw in CORE_BIGDATA_KEYWORDS) or "867" in cat):
                 continue
             uk = f"{d}_{rec.get('unit_id', '')}__{rec.get('job_number', '')}"
             if uk not in records_map:
@@ -711,10 +851,51 @@ def main():
             if dk in daily_details and dk not in details_map:
                 details_map[dk] = daily_details[dk]
 
-        # 3B. 8 大核心關鍵字增量抓取近 2 年決標案
+        # 3B. 近 N 日全量決標公告回補（--backfill-2yr-days，首次設 730 抓齊兩年全台全量決標！）
+        backfill_days = max(0, min(730, args.backfill_2yr_days))
         rate_limited_abort = False
+        if backfill_days > 0:
+            print(f"[近2年全量回補] 掃描近 {backfill_days} 日每日全量決標公告（已快取日將自動跳過）...", flush=True)
+            bf_fetched = 0
+            for offset in range(0, backfill_days + 1):
+                d_str = (datetime.date.today() - datetime.timedelta(days=offset)).strftime("%Y%m%d")
+                if d_str < cutoff_ymd:
+                    break
+                if (d_str in fetched_2yr_dates) and (d_str not in refresh_dates) and not args.force_daily:
+                    continue
+                try:
+                    d_data = fetch_json(f"{API_BASE}/listbydate?date={d_str}", timeout=20, token=token)
+                    recs = d_data.get("records", [])
+                    fetched_2yr_dates.add(d_str)
+                    bf_fetched += 1
+                    day_awards = 0
+                    for rec in recs:
+                        btype = str((rec.get("brief") or {}).get("type", ""))
+                        if "決標" not in btype or "無法決標" in btype:
+                            continue
+                        d = str(rec.get("date", d_str))
+                        uk = f"{d}_{rec.get('unit_id', '')}__{rec.get('job_number', '')}"
+                        if uk not in records_map:
+                            records_map[uk] = rec
+                            new_cnt += 1
+                        day_awards += 1
+                    if recs or bf_fetched % 10 == 0:
+                        print(f"  [2年回補] {d_str}：全量 {len(recs)} 筆（決標 {day_awards} 筆｜累計 {len(records_map)} 筆）", flush=True)
+                    if bf_fetched % 20 == 0:
+                        save_2yr_sharded(data_dir, out_file, records_map, details_map, fetched_2yr_dates)
+                        print(f"  [2年斷點存檔] 已完成 {bf_fetched} 日，累計 {len(records_map)} 筆決標案", flush=True)
+                except RateLimitError as e:
+                    print(f"  [429 斷點] 回補 {d_str} 遭遇限流（{e}），立即存檔斷點並進入下一步。", flush=True)
+                    rate_limited_abort = True
+                    save_2yr_sharded(data_dir, out_file, records_map, details_map, fetched_2yr_dates)
+                    break
+                except Exception as e:
+                    print(f"  跳過 {d_str}：{e}", flush=True)
+                time.sleep(0.35)
+
+        # 3C. 若關鍵字有額外設定（--pages > 0 且未遇 429），補抓重點關鍵字
         consecutive_429 = 0
-        for kw in args.keywords:
+        for kw in (args.keywords if args.pages > 0 and not rate_limited_abort else []):
             if rate_limited_abort:
                 break
             print(f"[近2年大數據｜關鍵字] {kw} ...")
@@ -752,15 +933,18 @@ def main():
                         new_cnt += 1
                 if all_older:
                     break
-                time.sleep(0.8)
+                time.sleep(0.5)
 
-        # 3C. 增量補抓尚未讀取底價與預算的近 2 年標案詳情
+        # 3D. 增量補抓核心重點標案詳情（底價與預算）
         sorted_records = sorted(records_map.values(), key=lambda x: str(x.get("date", "")), reverse=True)
         fetched_details = 0
         consecutive_429 = 0
         for rec in sorted_records:
             if fetched_details >= args.max_details or rate_limited_abort:
                 break
+            title = str((rec.get("brief") or {}).get("title", ""))
+            if not any(kw in title for kw in CORE_BIGDATA_KEYWORDS):
+                continue
             uid = str(rec.get("unit_id", ""))
             job = str(rec.get("job_number", ""))
             dkey = f"{uid}__{job}"
@@ -784,31 +968,36 @@ def main():
                     details_map[dkey] = parsed
                     fetched_details += 1
                     if fetched_details % 15 == 0:
-                        save_2yr_payload(out_file, records_map, details_map)
+                        save_2yr_sharded(data_dir, out_file, records_map, details_map, fetched_2yr_dates)
                         print(f"  [近2年斷點存檔] 已補抓預算詳情：{fetched_details}/{args.max_details}")
             except RateLimitError as e:
                 print(f"  [429 中斷] 近2年詳情查詢達重試上限：{e}")
                 consecutive_429 += 1
                 if consecutive_429 >= 2:
-                    save_2yr_payload(out_file, records_map, details_map)
-                    print("[斷點保護] 已保存部分詳情並結束近 2 年補抓。")
                     break
             except Exception:
                 pass
-            time.sleep(0.9)
+            time.sleep(0.8)
 
-        sorted_records, details_map = save_2yr_payload(out_file, records_map, details_map)
-        print(f"[近2年存檔] {out_file}（新增 {new_cnt} 筆｜總計 {len(sorted_records)} 筆｜含 {len(details_map)} 筆預算詳情）")
+        sorted_records, details_map, shards_meta = save_2yr_sharded(
+            data_dir, out_file, records_map, details_map, fetched_2yr_dates
+        )
+        print(f"[近2年分季存檔] 總計 {len(sorted_records)} 筆（新增 {new_cnt} 筆｜{len(shards_meta)} 個季度分片｜含 {len(details_map)} 筆預算詳情）")
     else:
         print(f"[略過近2年] 已略過改寫 {out_file}。")
 
     if args.sync_gdrive:
-        sync_data_to_gdrive([daily_file, out_file])
+        sync_files = [daily_file, out_file, manifest_file] + [
+            os.path.join(data_dir, f) for f in sorted(os.listdir(data_dir)) if f.startswith("pcc_2yr_") and f.endswith(".json")
+        ]
+        sync_data_to_gdrive(list(dict.fromkeys(sync_files)))
 
     if not args.no_push and os.path.isdir(os.path.join(args.repo, ".git")):
         try:
-            candidate_files = ["sync_pcc_bigdata.py", "data/pcc_2yr.json", "data/pcc_daily.json"]
-            files_to_add = [fp for fp in candidate_files if os.path.exists(os.path.join(args.repo, fp))]
+            candidate_files = ["sync_pcc_bigdata.py", "data/pcc_2yr.json", "data/pcc_2yr_manifest.json", "data/pcc_daily.json"] + [
+                f"data/{f}" for f in sorted(os.listdir(data_dir)) if f.startswith("pcc_2yr_") and f.endswith(".json")
+            ]
+            files_to_add = [fp for fp in dict.fromkeys(candidate_files) if os.path.exists(os.path.join(args.repo, fp))]
             if not files_to_add:
                 print("[GitHub Pages] 無可提交之目標檔案。")
                 return

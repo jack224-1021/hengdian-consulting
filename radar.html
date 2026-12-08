@@ -2223,14 +2223,18 @@ files.download(out_file)`;
           : "bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200"
       }">全部單位 (${catItemsAllUnits.length})</button>`;
 
-      sortedUnits.forEach(([unitName, cnt]) => {
+      const shownUnits = sortedUnits.slice(0, kw ? 80 : 50);
+      shownUnits.forEach(([unitName, cnt]) => {
         const active = analyticsState.selectedUnitFilter === unitName;
         html += `<button type="button" data-ana-unit="${escapeHtml(unitName)}" class="ana-unit-btn px-2.5 py-1 rounded-lg text-xs transition border ${
           active
             ? "bg-amber-500 text-slate-950 border-amber-500 font-bold shadow-sm"
             : "bg-white hover:bg-amber-50 text-slate-700 border-slate-200 font-medium"
-        }">${escapeHtml(unitName)} <span class="opacity-75">(${cnt})</span></button>`;
+        }">${escapeHtml(unitName)} <span class="opacity-75">(${cnt.toLocaleString()})</span></button>`;
       });
+      if (sortedUnits.length > shownUnits.length) {
+        html += `<span class="text-[11px] text-slate-400 px-2 py-1">...尚有 ${(sortedUnits.length - shownUnits.length).toLocaleString()} 個單位（請於上方輸入名稱搜尋）</span>`;
+      }
 
       if (kw && sortedUnits.length === 0) {
         // Check if this unit exists in other categories (工程 / 勞務 / 財物)
@@ -2800,8 +2804,63 @@ files.download(out_file)`;
       "./data/pcc_2yr.json",
       "https://jack224-1021.github.io/hengdian-consulting/data/pcc_2yr.json"
     ];
+    const CLOUD_MANIFEST_URLS = [
+      "./data/pcc_2yr_manifest.json",
+      "https://jack224-1021.github.io/hengdian-consulting/data/pcc_2yr_manifest.json"
+    ];
 
-    function applyImportedBigDataPayload(parsed) {
+    function decodeTupleAwardRecord(tup) {
+      if (!Array.isArray(tup) || tup.length < 6) return null;
+      const dateStr = String(tup[0] || "");
+      const unitId = String(tup[1] || "");
+      const unitName = String(tup[2] || "");
+      const deptName = String(tup[3] || "");
+      const jobNumber = String(tup[4] || "");
+      const title = String(tup[5] || "");
+      const awardAmount = Number(tup[6] || 0) || 0;
+      const budgetAmount = Number(tup[7] || 0) || 0;
+      const names = Array.isArray(tup[8]) ? tup[8] : [];
+      const ids = Array.isArray(tup[9]) ? tup[9] : [];
+      const winnerSet = new Set(Array.isArray(tup[10]) ? tup[10] : []);
+      const category = String(tup[11] || "");
+      const companies = names.map((nm, idx) => ({
+        name: String(nm || "").trim(),
+        taxId: String(ids[idx] || "").trim(),
+        isWinner: winnerSet.has(nm),
+        hasKeyInfo: winnerSet.size > 0
+      })).filter(c => c.name);
+      companies.sort((a, b) => (b.isWinner ? 1 : 0) - (a.isWinner ? 1 : 0));
+
+      const it = {
+        key: `${unitId}__${jobNumber}`,
+        date: dateStr,
+        unitId,
+        unitName,
+        deptName,
+        jobNumber,
+        title,
+        type: "決標公告",
+        category,
+        companies,
+        city: detectCity(unitName, title, deptName),
+        awardAmount,
+        budgetAmount
+      };
+      it.procGroup = classifyProcurementGroup(it);
+      return it;
+    }
+
+    function mergeParsedBigDataRecords(list) {
+      if (!list || list.length === 0) return analyticsState.rawAwards;
+      const map = new Map();
+      analyticsState.rawAwards.forEach(a => map.set(`${a.date}_${a.key}`, a));
+      list.forEach(a => map.set(`${a.date}_${a.key}`, a));
+      const merged = Array.from(map.values()).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+      analyticsState.rawAwards = merged;
+      return merged;
+    }
+
+    function applyImportedBigDataPayload(parsed, opts = {}) {
       const records = Array.isArray(parsed) ? parsed : (Array.isArray(parsed.records) ? parsed.records : []);
       const detailsObj = (parsed && !Array.isArray(parsed) && parsed.details && typeof parsed.details === "object") ? parsed.details : {};
 
@@ -2818,9 +2877,11 @@ files.download(out_file)`;
       const list = [];
       const seen = new Set();
       for (const rec of records) {
-        // Support both raw PCC format and already-parsed format
+        // Support tuple_v1 array format, raw PCC format, and already-parsed format
         let it = null;
-        if (rec && rec.brief) {
+        if (Array.isArray(rec)) {
+          it = decodeTupleAwardRecord(rec);
+        } else if (rec && rec.brief) {
           it = parseRecordToAward(rec);
           if (it && rec._detail && !state.detailsCache[it.key]) {
             state.detailsCache[it.key] = extractDetailFields(rec._detail, it.companies.map(c => c.name));
@@ -2846,35 +2907,89 @@ files.download(out_file)`;
       }
 
       if (list.length > 0) {
-        const merged = saveAnalyticsStore(list);
-        analyticsState.rawAwards = merged;
-        if (analyticsState.activeView === "analytics") renderAnalyticsAll();
+        if (opts.streamMerge) {
+          mergeParsedBigDataRecords(list);
+        } else {
+          const merged = saveAnalyticsStore(list);
+          analyticsState.rawAwards = merged;
+        }
+        if (!opts.deferRender && analyticsState.activeView === "analytics") renderAnalyticsAll();
       }
       return { recordCount: list.length, detailCount };
     }
 
     async function loadCloudStaticDb() {
+      const badge = document.getElementById("cloudDbBadge");
+      const bust = new Date().toISOString().slice(0, 13);
+
+      // 1. 先載入 pcc_2yr.json（內含最新 head 筆數與所有已補抓預算詳情 details）讓 Tab 3 立即顯示
+      let baseDetailsCount = 0;
+      let baseLoaded = false;
       for (const baseUrl of CLOUD_DB_URLS) {
-        // Skip relative URL when opened via file:// to avoid noisy console errors
         if (baseUrl.startsWith("./") && location.protocol === "file:") continue;
         try {
-          const bust = new Date().toISOString().slice(0, 13); // hourly cache bust
           const res = await fetch(`${baseUrl}?v=${bust}`, { cache: "no-cache" });
           if (!res.ok) continue;
           const json = await res.json();
           const { recordCount, detailCount } = applyImportedBigDataPayload(json);
+          baseDetailsCount = detailCount;
           if (recordCount > 0) {
-            const badge = document.getElementById("cloudDbBadge");
+            baseLoaded = true;
             if (badge) {
               const dtStr = json.generated_at ? String(json.generated_at).slice(0, 10) : "雲端";
-              badge.textContent = `☁️ 雲端資料庫已載入：${recordCount} 筆（含 ${detailCount} 筆預算｜更新：${dtStr}）`;
+              badge.textContent = `☁️ 雲端資料庫已載入：${recordCount.toLocaleString()} 筆（更新：${dtStr}）`;
               badge.classList.remove("hidden");
             }
-            return true;
+            break;
           }
         } catch (_) {}
       }
-      return false;
+
+      // 2. 檢查 pcc_2yr_manifest.json，於背景分季串流載入近 2 年全台全量數十萬筆決標資料
+      for (const mfUrl of CLOUD_MANIFEST_URLS) {
+        if (mfUrl.startsWith("./") && location.protocol === "file:") continue;
+        try {
+          const mRes = await fetch(`${mfUrl}?v=${bust}`, { cache: "no-cache" });
+          if (!mRes.ok) continue;
+          const manifest = await mRes.json();
+          const shards = Array.isArray(manifest.shards) ? manifest.shards : [];
+          if (shards.length === 0) continue;
+
+          const basePrefix = mfUrl.startsWith("https://")
+            ? "https://jack224-1021.github.io/hengdian-consulting/"
+            : "./";
+          const dtStr = manifest.generated_at ? String(manifest.generated_at).slice(0, 10) : "雲端";
+          const totalExpected = Number(manifest.total_records || 0);
+
+          let doneShards = 0;
+          for (let i = 0; i < shards.length; i += 2) {
+            const pair = shards.slice(i, i + 2);
+            await Promise.all(pair.map(async sh => {
+              try {
+                const sRes = await fetch(`${basePrefix}${sh.file}?v=${bust}`, { cache: "no-cache" });
+                if (!sRes.ok) return;
+                const sJson = await sRes.json();
+                applyImportedBigDataPayload(sJson, { streamMerge: true, deferRender: true });
+              } catch (_) {}
+              doneShards++;
+            }));
+            if (badge) {
+              badge.textContent = `☁️ 雲端近2年全量載入中：${analyticsState.rawAwards.length.toLocaleString()} / ${totalExpected.toLocaleString()} 筆（${doneShards}/${shards.length} 季）`;
+              badge.classList.remove("hidden");
+            }
+            if (analyticsState.activeView === "analytics") renderAnalyticsAll();
+          }
+
+          saveAnalyticsStore(analyticsState.rawAwards);
+          if (badge) {
+            badge.textContent = `☁️ 雲端近2年全量已載入：${analyticsState.rawAwards.length.toLocaleString()} 筆（含 ${Math.max(baseDetailsCount, Number(manifest.detail_count || 0)).toLocaleString()} 筆底價詳情｜更新：${dtStr}）`;
+            badge.classList.remove("hidden");
+          }
+          if (analyticsState.activeView === "analytics") renderAnalyticsAll();
+          return true;
+        } catch (_) {}
+      }
+      return baseLoaded;
     }
 
     const CLOUD_DAILY_URLS = [

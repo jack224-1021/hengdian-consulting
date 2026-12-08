@@ -4304,6 +4304,7 @@ files.download(out_file)`;
     }
 
     const liveUnitHistoryChecked = new Set();
+    const liveAgencyHistoryCache = {};
 
     function gatherHistoricalAgencyAwards(item) {
       const targetUnitNorm = normZh(item.unitName);
@@ -4337,33 +4338,23 @@ files.download(out_file)`;
 
       (analyticsState.rawAwards || []).forEach(addRec);
       (state.rawRecords || []).forEach(addRec);
-      (loadAnalyticsStore() || []).forEach(addRec);
+      if (item.unitId && Array.isArray(liveAgencyHistoryCache[item.unitId])) {
+        liveAgencyHistoryCache[item.unitId].forEach(addRec);
+      }
 
       const allPool = Array.from(poolMap.values());
-      // Exact agency matches (same unitId or normalized unitName)
+      // Exact agency matches (same unitId or normalized unitName) — strictly scoped to THIS unit & THIS category
       const sameAgencyAll = allPool.filter(r =>
         (item.unitId && r.unitId === item.unitId) ||
         (targetUnitNorm && normZh(r.unitName) === targetUnitNorm)
       );
       const sameAgencySameCat = sameAgencyAll.filter(r => r.procGroup === targetGroup);
-
-      // Similar keyword matches across all agencies as benchmark if agency sample is small
+      const otherCatCount = sameAgencyAll.length - sameAgencySameCat.length;
       const kw = extractKeywordFromTitle(item.title);
-      const similarAll = allPool.filter(r =>
-        r.procGroup === targetGroup &&
-        (String(r.title || "").includes(kw) || (item.city && r.city === item.city))
-      );
 
-      // Decide primary analysis set: prefer sameAgencySameCat (>=2), else sameAgencyAll (>=2), else similarAll
-      let primarySet = sameAgencySameCat;
-      let scopeLabel = `同機關「${item.unitName}」歷年${targetGroup}標`;
-      if (sameAgencySameCat.length < 2 && sameAgencyAll.length >= 2) {
-        primarySet = sameAgencyAll;
-        scopeLabel = `同機關「${item.unitName}」歷年各類標案`;
-      } else if (sameAgencyAll.length < 2) {
-        primarySet = similarAll;
-        scopeLabel = `同機關歷史樣本較少，改以全台「${kw}／${item.city}」同類${targetGroup}標對標`;
-      }
+      // Strictly use sameAgencySameCat only — never dilute with citywide/nationwide or unrelated categories
+      const primarySet = sameAgencySameCat.slice().sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+      const scopeLabel = `同機關「${item.unitName}」歷年「${targetGroup}」標案`;
 
       // Compute statistics & competitor ranking
       const amounts = [];
@@ -4435,6 +4426,7 @@ files.download(out_file)`;
         kw,
         targetGroup,
         sameAgencyCount: sameAgencyAll.length,
+        otherCatCount,
         sampleCount: primarySet.length,
         amountCount: amounts.length,
         medianAmt,
@@ -4459,9 +4451,9 @@ files.download(out_file)`;
         const data = await fetchJsonWithTimeout(`${API_BASE}/listbyunit?unit_id=${encodeURIComponent(item.unitId)}`, 15000);
         const recs = Array.isArray(data.records) ? data.records : [];
         const cutoff = getTwoYearCutoffYmd();
-        const added = [];
+        const addedAll = [];
+        const added2yr = [];
         for (const rec of recs) {
-          if (String(rec.date || "") < cutoff) continue;
           const p = parseRecordToAward(rec);
           if (!p) continue;
           if (p.awardAmount > 0 || p.budgetAmount > 0) {
@@ -4473,25 +4465,29 @@ files.download(out_file)`;
             };
           }
           p.procGroup = classifyProcurementGroup(p);
-          added.push(p);
+          addedAll.push(p);
+          if (String(rec.date || "") >= cutoff) added2yr.push(p);
         }
-        if (added.length > 0) {
-          const merged = saveAnalyticsStore(added);
-          analyticsState.rawAwards = merged;
+        if (addedAll.length > 0) {
+          liveAgencyHistoryCache[item.unitId] = addedAll;
+          if (added2yr.length > 0) {
+            mergeParsedBigDataRecords(added2yr);
+            saveAnalyticsStore(added2yr);
+          }
           // Fetch details for up to 8 newest agency awards that lack amounts
           let fetched = 0;
-          for (const a of added.slice(0, 8)) {
+          for (const a of addedAll.slice(0, 8)) {
             if (!state.detailsCache[a.key] || !state.detailsCache[a.key].amount) {
               await fetchTenderDetail(a, null);
               fetched++;
               await sleep(650);
             }
           }
-          if (!silent) showToast(`已補查「${item.unitName}」近 2 年 ${added.length} 筆決標案（補讀 ${fetched} 筆金額）`);
+          if (!silent) showToast(`已補查「${item.unitName}」歷年 ${addedAll.length} 筆決標案（補讀 ${fetched} 筆金額）`);
           await openTenderBigDataReport(item);
           return true;
         } else {
-          if (!silent) showToast(`採購網近 2 年查無「${item.unitName}」更多決標案，建議用下方 Google 搜尋補查`);
+          if (!silent) showToast(`採購網查無「${item.unitName}」更多決標案，建議用下方 Google 搜尋補查`);
           if (btn) { btn.disabled = false; btn.textContent = "即時補查此單位歷年紀錄"; }
           return false;
         }
@@ -4784,24 +4780,30 @@ files.download(out_file)`;
         bodyEl.innerHTML = `<div class="py-12 text-center text-slate-500">正在向採購網讀取投標資格與預算，並交叉比對近 2 年大數據資料庫...</div>`;
         detail = await fetchRadarTenderDetail(item, null) || {};
       }
+      if (cloudDbLoadPromise && analyticsState.rawAwards.length < 50000) {
+        bodyEl.innerHTML = `<div class="py-12 text-center text-slate-500">正在等待近 2 年全量資料庫載入完成，以篩選「${escapeHtml(item.unitName)}」歷年同類標案...</div>`;
+        try { await cloudDbLoadPromise; } catch (_) {}
+      }
 
       const hist = gatherHistoricalAgencyAwards(item);
       const eligTags = parseEligibilityTags(detail.qual, item.title, item.category);
       const budgetNum = parseMoneyToNumber(detail.budget);
       const st = parseRocDeadlineStatus(detail.deadline);
 
-      // Estimate recommended bid range using current budget * historical ratio (or fallback 88%~94%)
+      // Estimate recommended bid range strictly from this unit + category's historical ratio
       let recommendedLow = 0, recommendedMid = 0, recommendedHigh = 0, quoteNote = "";
-      if (budgetNum > 0) {
-        const midPct = hist.avgRatio > 0 ? hist.avgRatio : 91.0;
-        const lowPct = hist.minRatio > 0 ? Math.max(75, Math.min(midPct - 3, hist.minRatio)) : 88.0;
-        const highPct = hist.maxRatio > 0 ? Math.min(99, Math.max(midPct + 2, hist.maxRatio)) : 95.0;
+      if (budgetNum > 0 && hist.sampleCount > 0 && hist.avgRatio > 0) {
+        const midPct = hist.avgRatio;
+        const lowPct = hist.minRatio > 0 ? Math.max(75, Math.min(midPct - 3, hist.minRatio)) : Math.max(75, midPct - 3);
+        const highPct = hist.maxRatio > 0 ? Math.min(99, Math.max(midPct + 2, hist.maxRatio)) : Math.min(99, midPct + 2);
         recommendedLow = Math.round(budgetNum * (lowPct / 100));
         recommendedMid = Math.round(budgetNum * (midPct / 100));
         recommendedHigh = Math.round(budgetNum * (highPct / 100));
-        quoteNote = hist.avgRatio > 0
-          ? `依歷史平均折數 ${hist.avgRatio.toFixed(1)}% 試算`
-          : `歷史折數樣本不足，暫以工程勞務慣例 88%～95% 估算`;
+        quoteNote = `依「${item.unitName}」同類標案歷史平均折數 ${hist.avgRatio.toFixed(1)}% 試算`;
+      } else if (budgetNum > 0) {
+        quoteNote = hist.sampleCount === 0
+          ? `該單位近 2 年尚無「${hist.targetGroup}」決標樣本（不混入其他單位計算），請點右上即時補查或依預算估價`
+          : `該單位同類標案尚缺預算與決標折數對照，請依歷年金額與招標文件評估`;
       }
 
       currentReportContext = { item, detail, hist, recommendedLow, recommendedMid, recommendedHigh };
@@ -4838,7 +4840,21 @@ files.download(out_file)`;
             </tr>
           `;
           }).join("")
-        : `<tr><td colspan="7" class="py-6 text-center text-slate-400 text-xs">雲端資料庫目前尚未收錄此機關歷年得標廠商，請點右上方「即時補查此單位歷年紀錄」或使用下方 Google 搜尋補查。</td></tr>`;
+        : `<tr><td colspan="7" class="py-6 text-center text-slate-400 text-xs">「${escapeHtml(item.unitName)}」近 2 年尚無「${escapeHtml(hist.targetGroup)}」標案決標紀錄（本報告嚴格僅統計該單位同類標案，不混入他案）。可點右上方「即時補查此單位歷年紀錄」或使用下方 Google 搜尋補查。</td></tr>`;
+
+      const matchedTenderRowsHtml = hist.records.length > 0
+        ? hist.records.slice(0, 8).map(r => {
+            const det = state.detailsCache[r.key] || radarState.detailsCache[r.key] || {};
+            const amt = parseMoneyToNumber(det.amount) || Number(r.awardAmount || 0);
+            const winners = (r.companies || []).filter(c => c.isWinner).map(c => c.name);
+            return `<tr class="hover:bg-slate-50">
+              <td class="py-1.5 px-2.5 font-mono text-slate-500 whitespace-nowrap">${escapeHtml(formatYmdToDash(r.date))}</td>
+              <td class="py-1.5 px-2.5 text-slate-800">${escapeHtml(r.title)}</td>
+              <td class="py-1.5 px-2.5 text-slate-600">${escapeHtml(winners.slice(0, 2).join("、") || "--")}</td>
+              <td class="py-1.5 px-2.5 text-right font-semibold text-emerald-700 whitespace-nowrap">${amt > 0 ? formatMoneyShort(amt) : "未揭露"}</td>
+            </tr>`;
+          }).join("")
+        : "";
 
       bodyEl.innerHTML = `
         <!-- 1. 投標資格與基本資料 -->
@@ -4889,7 +4905,7 @@ files.download(out_file)`;
                 <span class="w-5 h-5 rounded-full bg-slate-900 text-white text-xs flex items-center justify-center">2</span>
                 歷年得標金額與常勝廠商大數據分析
               </h4>
-              <p class="text-[11px] text-slate-500 mt-0.5">分析範圍：<strong>${escapeHtml(hist.scopeLabel)}</strong>（共 ${hist.sampleCount} 件｜已解析金額 ${hist.amountCount} 件）</p>
+              <p class="text-[11px] text-slate-500 mt-0.5">分析範圍：<strong>${escapeHtml(hist.scopeLabel)}</strong>（共 ${hist.sampleCount} 件｜已解析金額 ${hist.amountCount} 件${hist.otherCatCount > 0 ? `｜另有該單位其他類別標案 ${hist.otherCatCount} 件未混入` : ""}）</p>
             </div>
             <button id="btnReportFetchAgency" type="button" class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-900 hover:bg-slate-800 text-white transition">
               即時補查此單位歷年紀錄
@@ -4899,7 +4915,7 @@ files.download(out_file)`;
           <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
             <div class="bg-emerald-50/70 p-3 rounded-lg border border-emerald-200">
               <div class="text-emerald-800 font-medium">建議投標報價區間</div>
-              <div class="font-bold text-emerald-900 text-sm mt-0.5">${recommendedLow ? `${formatMoneyShort(recommendedLow)} ～ ${formatMoneyShort(recommendedHigh)}` : "待補預算金額"}</div>
+              <div class="font-bold text-emerald-900 text-sm mt-0.5">${recommendedLow ? `${formatMoneyShort(recommendedLow)} ～ ${formatMoneyShort(recommendedHigh)}` : (hist.sampleCount === 0 ? "尚無同單位同類樣本" : "待補預算／折數資料")}</div>
               <div class="text-[10px] text-emerald-700 mt-0.5">${escapeHtml(quoteNote || "需有本案預算才可試算")}</div>
             </div>
             <div class="bg-slate-50 p-3 rounded-lg border border-slate-200">
@@ -4941,6 +4957,23 @@ files.download(out_file)`;
               <tbody class="divide-y divide-slate-100">${compRowsHtml}</tbody>
             </table>
           </div>
+          ${matchedTenderRowsHtml ? `
+          <details class="border border-slate-200 rounded-lg bg-slate-50/50">
+            <summary class="cursor-pointer px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded-lg">📋 查看「${escapeHtml(item.unitName)}」同類標案明細（前 ${Math.min(8, hist.records.length)} / ${hist.sampleCount} 筆）</summary>
+            <div class="overflow-x-auto border-t border-slate-200 bg-white rounded-b-lg">
+              <table class="w-full text-left border-collapse text-[11px]">
+                <thead class="bg-slate-50 text-slate-500 border-b border-slate-200">
+                  <tr>
+                    <th class="py-1.5 px-2.5 w-24">決標日</th>
+                    <th class="py-1.5 px-2.5">標案名稱</th>
+                    <th class="py-1.5 px-2.5 w-44">得標廠商</th>
+                    <th class="py-1.5 px-2.5 text-right w-24">決標金額</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100">${matchedTenderRowsHtml}</tbody>
+              </table>
+            </div>
+          </details>` : ""}
         </div>
 
         <!-- 3. 資料不足 Google 補查 + 串接服務建議書系統 -->

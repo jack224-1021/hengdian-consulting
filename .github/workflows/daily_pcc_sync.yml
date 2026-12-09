@@ -16,6 +16,7 @@ env:
 jobs:
   sync-pcc-daily:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -27,7 +28,7 @@ jobs:
 
       - name: Sync Tab 1 (awards), Tab 2 (35-day open tenders), and Tab 3 (2-yr bigdata)
         run: |
-          python sync_pcc_bigdata.py --repo . --pages 2 --max-details 40 --max-daily-details 40 --open-period-days 35 --backfill-2yr-days 7 --no-push
+          python sync_pcc_bigdata.py --repo . --pages 2 --max-details 500 --max-daily-details 1500 --open-period-days 35 --backfill-2yr-days 7 --no-push
 
       - name: Commit and push updated data/pcc_daily.json and 2-yr shards
         run: |

@@ -120,4 +120,88 @@ footer{padding:34px 0 44px;color:var(--muted);font-size:15px}
 </div></div></section>
 </main>
 <footer><div class="wrap">恒典管理顧問有限公司 HENG DIAN MANAGEMENT CONSULTING CO., LTD.｜統一編號 60320811<br>出流管制・水土保持・技師逐案簽證・公共工程計畫書・服務建議書</div></footer>
+<!-- 恒典匿名使用與導流統計：endpoint 空=不送，不收集個資 -->
+<script>
+window.RADAR_ANALYTICS_ENDPOINT='https://script.google.com/macros/s/AKfycbxksX-hA2k-l1pOJUSSIvubQijw34m0zPoiec23A2rvFGdLD_jQTfuOUM5D3fWi8SMT/exec';
+(function(){
+  var SITE='consulting',BRAND='恒典管理顧問';
+  var sid='',src=null;
+  function classify(ref,utm){
+    if(utm&&utm.utm_source){
+      var u=utm.utm_source.toLowerCase();
+      if(/youtube|youtu/.test(u))return'youtube';
+      if(/facebook|fb|meta/.test(u))return'facebook';
+      if(/google/.test(u))return'google';
+      if(/line/.test(u))return'line';
+      return u.slice(0,30);
+    }
+    if(!ref)return'direct';
+    var h='';try{h=new URL(ref).hostname.toLowerCase()}catch(e){return'other'}
+    if(/(^|\.)youtube\.com$|(^|\.)youtu\.be$/.test(h))return'youtube';
+    if(/(^|\.)facebook\.com$|(^|\.)fb\.com$|(^|\.)m\.facebook\.com$/.test(h))return'facebook';
+    if(/google\./.test(h))return'google';
+    if(/line\.me$|liff/.test(h))return'line';
+    if(h===location.hostname)return'internal';
+    return'other';
+  }
+  try{
+    sid=sessionStorage.getItem('radar-anon-session')||'';
+    if(!sid){sid='s'+Date.now().toString(36)+Math.random().toString(36).slice(2,10);
+      sessionStorage.setItem('radar-anon-session',sid);}
+    var saved=sessionStorage.getItem('hd-traffic-source');
+    if(saved)src=JSON.parse(saved);
+    var q=new URLSearchParams(location.search);
+    var utm={utm_source:q.get('utm_source')||'',utm_medium:q.get('utm_medium')||'',utm_campaign:q.get('utm_campaign')||''};
+    if(utm.utm_source||!src){
+      src={source:classify(document.referrer,utm),referrer:(function(){try{return document.referrer?new URL(document.referrer).hostname:''}catch(e){return''}})(),
+        utm_source:utm.utm_source,utm_medium:utm.utm_medium,utm_campaign:utm.utm_campaign,landing_site:SITE};
+      sessionStorage.setItem('hd-traffic-source',JSON.stringify(src));
+    }
+  }catch(e){sid=sid||'s-anon';src=src||{source:'direct',referrer:'',utm_source:'',utm_medium:'',utm_campaign:'',landing_site:SITE};}
+  function send(event,extra){
+    var ep=(window.RADAR_ANALYTICS_ENDPOINT||'').trim();if(!ep)return;
+    var p={event:event,site:SITE,brand:BRAND,session:sid,ts:new Date().toISOString(),
+      route:(location.hash||'#').slice(0,60),device:innerWidth<768?'mobile':'desktop',
+      source:src.source,referrer:src.referrer,utm_source:src.utm_source,
+      utm_medium:src.utm_medium,utm_campaign:src.utm_campaign,landing_site:src.landing_site};
+    if(extra)for(var k in extra)p[k]=extra[k];
+    var body=JSON.stringify(p);
+    try{if(navigator.sendBeacon&&navigator.sendBeacon(ep,new Blob([body],{type:'text/plain'})))return;}catch(e){}
+    try{fetch(ep,{method:'POST',mode:'no-cors',headers:{'Content-Type':'text/plain'},body:body,keepalive:true});}catch(e){}
+  }
+  window.radarTrack=send;window.hdTrack=send;
+  send('pageview');
+  var lastHash=location.hash;
+  addEventListener('hashchange',function(){if(location.hash!==lastHash){lastHash=location.hash;send('pageview');}});
+  var BRANDS=[['hengdian-culture','恒典文化'],['hengdian-tender','恒典科技-投標雷達'],['auction-radar','恒典科技-法拍雷達'],['hengdian-consulting','恒典管理顧問'],['shopee.tw','蝦皮'],['gumroad.com','Gumroad'],['line.me','LINE']];
+  var COUNTIES=['基隆市','臺北市','台北市','新北市','桃園市','新竹市','新竹縣','苗栗縣','臺中市','台中市','彰化縣','南投縣','雲林縣','嘉義市','嘉義縣','臺南市','台南市','高雄市','屏東縣','宜蘭縣','花蓮縣','臺東縣','台東縣','澎湖縣','金門縣','連江縣','全台灣'];
+  var FEATURES=[['案件區','案件區'],['開始配對','配對'],['配對區','配對'],['廠商配對','下包'],['折數','折數'],['成本','成本'],['下包','下包'],['收藏','收藏'],['註冊','註冊'],['試用','註冊'],['方案','方案點擊'],['訂閱','方案點擊'],['判讀','判讀'],['實價','實價'],['地籍','地籍反黃'],['街景','街景'],['利潤','利潤試算'],['範本','範本'],['通知','案件通知'],['購書','購書點擊'],['直售','購書點擊'],['蝦皮','購書點擊']];
+  document.addEventListener('click',function(e){
+    var el=e.target.closest?e.target.closest('button,a,[role=button]'):null;if(!el)return;
+    var href=el.getAttribute&&el.getAttribute('href')||'';
+    if(href&&/^https?:/i.test(href)){
+      try{var u=new URL(href);
+        if(u.hostname!==location.hostname||BRANDS.some(function(b){return href.indexOf(b[0])>=0})){
+          for(var i=0;i<BRANDS.length;i++)if(href.indexOf(BRANDS[i][0])>=0){
+            send('outbound_click',{target_brand:BRANDS[i][1],target_host:u.hostname});break;}
+        }}catch(err){}
+    }
+    var text=(el.textContent||'').replace(/\s+/g,' ').trim().slice(0,40);if(!text)return;
+    for(var c=0;c<COUNTIES.length;c++)if(text.indexOf(COUNTIES[c])===0){send('county_click',{county:COUNTIES[c]});break;}
+    var cats=['工程標','勞務標','財物標'];
+    for(var j=0;j<cats.length;j++)if(text.indexOf(cats[j])===0){send('category_click',{category:cats[j]});break;}
+    for(var k=0;k<FEATURES.length;k++)if(text.indexOf(FEATURES[k][0])>=0){
+      send('feature_click',{feature:FEATURES[k][1]});
+      if(FEATURES[k][1]==='註冊')send('register_click');
+      if(FEATURES[k][1]==='案件區')send('view_cases');
+      if(FEATURES[k][1]==='購書點擊')send('purchase_click');
+      break;}
+  },true);
+  document.addEventListener('submit',function(e){
+    var id=(e.target&&e.target.id)||'';
+    if(/regist|trial|signup/i.test(id))send('register_complete');
+    if(/order|buy|checkout/i.test(id))send('purchase_click');
+  },true);
+})();
+</script>
 </body></html>
